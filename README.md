@@ -24,6 +24,11 @@ Native SwiftUI iPhone app for Cookie, targeting **iOS 27.0** with system-drawn L
 - **Notifications on first need**: Permission is requested strictly when the user taps `"Enable notifications"` in Today's menu — never on launch.
 - **Message detail link**: Shows `"Added to Today"` card beneath Key points when a message is linked to a Today item.
 
+### Phase 4 — Plan (Week & Projects)
+- **Plan tab** (`Today`, `Mail`, `Plan`, and `Search` tabs now visible): Native segmented `Picker` (`Week` | `Projects`) and top-right `+` `Menu` for creating tasks (`POST /task-items`) and projects (`POST /projects`).
+- **Week**: 7-day strip, day-grouped events (`Forest` bar), scheduled tasks (`SwitchOn` bar), and deadlines (`Urgent` bar), plus `"Without a time"` tasks with one-tap `"Find a time"` working-hours scheduling (`PATCH /task-items`).
+- **Projects**: Collapsible project cards grouped under top-level spaces (`Work`, `Home`, `Side projects`), progress counts, indented subtasks, and completion synced with Cookie Desktop & Web.
+
 ## Running Tests
 
 - **Local core unit tests**:

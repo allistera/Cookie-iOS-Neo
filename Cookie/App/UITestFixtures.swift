@@ -57,6 +57,8 @@ actor UITestMailClient: MailNetworking {
     private var todayTasks: [TodayTask]
     private var events: [CalendarEvent]
     private var timelineItems: [TimelineItem]
+    private var planProjects: [TaskProject]
+    private var planItems: [PlanTaskItem]
     private var pausedAt: Date?
 
     init(emptyInbox: Bool, offline: Bool) {
@@ -166,7 +168,58 @@ actor UITestMailClient: MailNetworking {
             self.todayTasks = []
             self.events = []
             self.timelineItems = []
+            self.planProjects = []
+            self.planItems = []
         } else {
+            let tomorrowISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 1, to: now) ?? now, calendar: cal)
+            self.planProjects = [
+                TaskProject(id: "sec-work", parentId: nil, name: "Work", position: 0),
+                TaskProject(id: "proj-admin", parentId: "sec-work", name: "Admin", position: 0),
+                TaskProject(id: "proj-reliability", parentId: "sec-work", name: "Platform reliability", position: 1),
+                TaskProject(id: "sec-home", parentId: nil, name: "Home", position: 1),
+                TaskProject(id: "proj-insurance", parentId: "sec-home", name: "House insurance", position: 0),
+                TaskProject(id: "sec-side", parentId: nil, name: "Side projects", position: 2),
+                TaskProject(id: "proj-garden", parentId: "sec-side", name: "Garden room", position: 0),
+            ]
+            self.planItems = [
+                PlanTaskItem(
+                    id: "pt-timesheet",
+                    projectId: "proj-admin",
+                    content: "Submit December timesheet",
+                    dueDate: tomorrowISO,
+                    dueTime: "10:00",
+                    durationMinutes: 30,
+                    position: 0
+                ),
+                PlanTaskItem(
+                    id: "pt-sub-1",
+                    projectId: "proj-admin",
+                    parentId: "pt-timesheet",
+                    content: "Add the missing days",
+                    position: 0
+                ),
+                PlanTaskItem(
+                    id: "pt-sub-2",
+                    projectId: "proj-admin",
+                    parentId: "pt-timesheet",
+                    content: "Ask Abhishek to approve it",
+                    position: 1
+                ),
+                PlanTaskItem(
+                    id: "pt-renewal",
+                    projectId: "proj-admin",
+                    content: "Renew allisterantosik.com",
+                    dueDate: inTwentyDaysISO,
+                    position: 1
+                ),
+                PlanTaskItem(
+                    id: "pt-insurance",
+                    projectId: "proj-insurance",
+                    content: "Confirm home policy renewal",
+                    position: 0,
+                    completedAt: now.addingTimeInterval(-day)
+                ),
+            ]
             self.drafts = [
                 "draft-timesheet": DraftDetail(
                     id: "draft-timesheet",
@@ -298,6 +351,16 @@ actor UITestMailClient: MailNetworking {
             return try decoder.decode(Response.self, from: data)
         }
 
+        if endpoint.path == "/projects" {
+            let data = try camelEncoder.encode(TaskProjectsResponse(projects: planProjects))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/task-items" {
+            let data = try camelEncoder.encode(PlanTaskItemsResponse(items: planItems))
+            return try decoder.decode(Response.self, from: data)
+        }
+
         if endpoint.path == "/tasks" {
             let data = try snakeEncoder.encode(TodayPayload(tasks: todayTasks, live: TodayLiveSignals()))
             return try decoder.decode(Response.self, from: data)
@@ -348,6 +411,33 @@ actor UITestMailClient: MailNetworking {
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
         let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path == "/task-items", let create = body as? CreateTaskItemRequest {
+            let item = PlanTaskItem(
+                id: "pt-\(UUID().uuidString.prefix(8))",
+                projectId: create.projectId,
+                parentId: create.parentId,
+                content: create.content,
+                dueDate: create.dueDate,
+                dueTime: create.dueTime,
+                durationMinutes: create.durationMinutes,
+                timeZone: create.timeZone
+            )
+            planItems.append(item)
+            let data = try camelEncoder.encode(PlanTaskItemResponse(item: item))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/projects", let create = body as? CreateProjectRequest {
+            let project = TaskProject(
+                id: "proj-\(UUID().uuidString.prefix(8))",
+                parentId: create.parentId,
+                name: create.name
+            )
+            planProjects.append(project)
+            let data = try camelEncoder.encode(TaskProjectResponse(project: project))
+            return try decoder.decode(Response.self, from: data)
+        }
 
         if endpoint.path == "/tasks", let req = body as? CompleteTaskRequest {
             todayTasks.removeAll { $0.id == req.id }
@@ -402,6 +492,25 @@ actor UITestMailClient: MailNetworking {
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
         let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path == "/task-items", let update = body as? UpdateTaskItemRequest {
+            if let index = planItems.firstIndex(where: { $0.id == update.id }) {
+                if let completed = update.completed {
+                    planItems[index].completedAt = completed ? Date() : nil
+                }
+                if let dueDate = update.dueDate {
+                    planItems[index].dueDate = dueDate
+                }
+                if let dueTime = update.dueTime {
+                    planItems[index].dueTime = dueTime
+                }
+                if let duration = update.durationMinutes {
+                    planItems[index].durationMinutes = duration
+                }
+                let data = try camelEncoder.encode(PlanTaskItemResponse(item: planItems[index]))
+                return try decoder.decode(Response.self, from: data)
+            }
+        }
 
         if endpoint.path.hasPrefix("/drafts/"), let save = body as? DraftSaveRequest {
             let id = String(endpoint.path.dropFirst("/drafts/".count))

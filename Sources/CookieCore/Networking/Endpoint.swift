@@ -49,6 +49,14 @@ public enum CookieAPIEndpoints {
     public static let send = Endpoint(host: sendHost, path: "/send")
     public static let aiCompose = Endpoint(host: aiHost, path: "/compose", timeoutInterval: 30)
     public static let tasks = Endpoint(host: tasksHost, path: "/tasks")
+    public static let taskItems = Endpoint(host: tasksHost, path: "/task-items")
+    public static let taskItemsTree = Endpoint(
+        host: tasksHost,
+        path: "/task-items",
+        queryItems: [URLQueryItem(name: "view", value: "tree")]
+    )
+    public static let projects = Endpoint(host: tasksHost, path: "/projects")
+    public static let calendarEventsBase = Endpoint(host: calendarHost, path: "/calendar-events")
     public static let inboxPause = Endpoint(host: emailsHost, path: "/emails/inbox-pause")
 
     public static func draft(id: String) -> Endpoint {

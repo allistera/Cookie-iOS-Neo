@@ -4,10 +4,14 @@ struct SearchView: View {
     @Bindable var searchStore: SearchStore
     let mailStore: MailStore
     let todayStore: TodayStore
+    let planStore: PlanStore
     let client: any MailNetworking
     let cache: any MailCaching
     let onSelectSegment: (MailSegment) -> Void
+    let onOpenProjects: () -> Void
 
+    @State private var showComposeSheet = false
+    @State private var showNewTaskSheet = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -19,7 +23,7 @@ struct SearchView: View {
                 .searchable(
                     text: $searchStore.query,
                     placement: .automatic,
-                    prompt: "Find emails"
+                    prompt: "Find or create anything"
                 )
                 .onChange(of: searchStore.query) { _, _ in
                     searchStore.scheduleSearch()
@@ -36,6 +40,18 @@ struct SearchView: View {
                         todayStore: todayStore
                     )
                 }
+                .sheet(isPresented: $showComposeSheet) {
+                    ReplySheet(mode: .compose, client: client, mailStore: mailStore)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                }
+                .sheet(isPresented: $showNewTaskSheet) {
+                    NewTaskSheet(planStore: planStore) {
+                        Task { await todayStore.refresh() }
+                    }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
         }
     }
 
@@ -44,6 +60,11 @@ struct SearchView: View {
         switch searchStore.phase {
         case .idle:
             List {
+                Section("Create") {
+                    shortcutButton("Email") { showComposeSheet = true }
+                    shortcutButton("Task") { showNewTaskSheet = true }
+                }
+
                 Section("Go to") {
                     NavigationLink {
                         CatchUpView(
@@ -60,24 +81,10 @@ struct SearchView: View {
                     }
                     .listRowBackground(CookieColor.card)
 
+                    shortcutButton("Projects", action: onOpenProjects)
+
                     ForEach(MailSegment.allCases) { segment in
-                        Button {
-                            onSelectSegment(segment)
-                        } label: {
-                            HStack {
-                                Text(segment.title)
-                                    .font(.body)
-                                    .foregroundStyle(CookieColor.forest)
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(CookieColor.secondaryText)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .listRowBackground(CookieColor.card)
-                        .accessibilityHint("Switches to \(segment.title) in Mail.")
+                        shortcutButton(segment.title) { onSelectSegment(segment) }
                     }
                 }
             }
@@ -150,5 +157,22 @@ struct SearchView: View {
             }
             .accessibilityIdentifier("search-error-state")
         }
+    }
+
+    private func shortcutButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(CookieColor.forest)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CookieColor.secondaryText)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .listRowBackground(CookieColor.card)
     }
 }

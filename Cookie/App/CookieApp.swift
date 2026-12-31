@@ -18,6 +18,7 @@ final class AppEnvironment {
     let client: any MailNetworking
     let mailStore: MailStore
     let todayStore: TodayStore
+    let planStore: PlanStore
     let searchStore: SearchStore
     let realtimeClient: InboxRealtimeClient?
 
@@ -33,13 +34,16 @@ final class AppEnvironment {
         self.client = client
         let mailStore = MailStore(client: client, cache: cache)
         let todayStore = TodayStore(client: client, defaults: defaults)
+        let planStore = PlanStore(client: client)
         self.mailStore = mailStore
         self.todayStore = todayStore
+        self.planStore = planStore
         self.searchStore = SearchStore(client: client, cache: cache)
         if enableRealtime {
             self.realtimeClient = InboxRealtimeClient(client: client) {
                 await mailStore.handleRealtimeUpdate()
                 await todayStore.refresh()
+                await planStore.refresh()
             }
         } else {
             self.realtimeClient = nil

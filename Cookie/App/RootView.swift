@@ -3,6 +3,7 @@ import SwiftUI
 enum AppTab: Hashable {
     case today
     case mail
+    case plan
     case search
 }
 
@@ -24,7 +25,7 @@ struct RootView: View {
                 SignInView(isSigningIn: true, notice: nil, onSignIn: {})
 
             case .signedIn(let profile):
-                // Phase 3 shows the working tabs: Today, Mail, and Search.
+                // Phase 4 shows working tabs: Today, Mail, Plan, and Search.
                 TabView(selection: $selectedTab) {
                     Tab("Today", systemImage: "checklist", value: AppTab.today) {
                         TodayView(
@@ -48,16 +49,28 @@ struct RootView: View {
                         )
                     }
 
+                    Tab("Plan", systemImage: "calendar", value: AppTab.plan) {
+                        PlanView(
+                            planStore: environment.planStore,
+                            todayStore: environment.todayStore
+                        )
+                    }
+
                     Tab(value: AppTab.search, role: .search) {
                         SearchView(
                             searchStore: environment.searchStore,
                             mailStore: environment.mailStore,
                             todayStore: environment.todayStore,
+                            planStore: environment.planStore,
                             client: environment.client,
                             cache: environment.cache,
                             onSelectSegment: { segment in
                                 environment.mailStore.selectedSegment = segment
                                 selectedTab = .mail
+                            },
+                            onOpenProjects: {
+                                environment.planStore.selectedSegment = .projects
+                                selectedTab = .plan
                             }
                         )
                     }
@@ -73,6 +86,7 @@ struct RootView: View {
                         Task {
                             await environment.todayStore.refresh()
                             await environment.mailStore.refresh()
+                            await environment.planStore.refresh()
                         }
                     case .background:
                         environment.realtimeClient?.stop()
