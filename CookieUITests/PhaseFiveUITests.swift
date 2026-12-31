@@ -19,6 +19,9 @@ final class PhaseFiveUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["When a message has a deadline"].waitForExistence(timeout: 5))
 
         let promptField = app.textFields["automation-prompt-field"]
+        if !promptField.waitForExistence(timeout: 2) || !promptField.isHittable {
+            app.swipeUp()
+        }
         XCTAssertTrue(promptField.waitForExistence(timeout: 5))
         promptField.tap()
         promptField.typeText("When a parcel arrives, file in Paper trail")

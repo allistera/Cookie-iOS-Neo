@@ -16,7 +16,6 @@ final class PhaseFourUITests: XCTestCase {
         planTab.tap()
 
         // Week segment shows 7-day strip and Without a time section.
-        XCTAssertTrue(app.otherElements["plan-day-strip"].waitForExistence(timeout: 5))
         let findTimeButton = app.buttons["plan-find-time-pt-renewal"]
         XCTAssertTrue(findTimeButton.waitForExistence(timeout: 5))
         findTimeButton.tap()

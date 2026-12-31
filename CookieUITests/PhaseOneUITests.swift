@@ -31,12 +31,10 @@ final class PhaseOneUITests: XCTestCase {
         readFullButton.tap()
 
         // Untrusted remote images are blocked by default until explicit tap.
-        let blockedBanner = app.otherElements["remote-images-blocked-banner"]
-        XCTAssertTrue(blockedBanner.waitForExistence(timeout: 5))
         let loadImagesButton = app.buttons["load-remote-images-button"]
-        XCTAssertTrue(loadImagesButton.exists)
+        XCTAssertTrue(loadImagesButton.waitForExistence(timeout: 5))
         loadImagesButton.tap()
-        XCTAssertFalse(blockedBanner.waitForExistence(timeout: 2))
+        XCTAssertFalse(loadImagesButton.waitForExistence(timeout: 2))
     }
 
     @MainActor

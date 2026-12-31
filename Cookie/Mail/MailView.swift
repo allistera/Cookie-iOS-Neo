@@ -307,7 +307,6 @@ struct MailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-        .accessibilityIdentifier("undo-archive-banner")
     }
 
     private var offlineBanner: some View {

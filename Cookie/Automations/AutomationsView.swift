@@ -108,7 +108,6 @@ struct AutomationsView: View {
                 .padding(.bottom, 32)
             }
             .refreshable { await automationsStore.refresh() }
-            .accessibilityIdentifier("automations-scroll-view")
         }
     }
 
@@ -154,7 +153,6 @@ struct AutomationsView: View {
             CookieColor.card,
             in: RoundedRectangle(cornerRadius: 20, style: .continuous)
         )
-        .accessibilityIdentifier("automations-list-card")
     }
 
     private var naturalLanguageCard: some View {
@@ -198,6 +196,5 @@ struct AutomationsView: View {
             CookieColor.sage,
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
         )
-        .accessibilityIdentifier("automation-add-card")
     }
 }

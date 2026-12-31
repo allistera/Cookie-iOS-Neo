@@ -203,7 +203,6 @@ struct TodayView: View {
                 await todayStore.refresh()
             }
             .animation(reduceMotion ? nil : .default, value: todayStore.attentionItems.map(\.id))
-            .accessibilityIdentifier("today-scroll-view")
         }
     }
 
@@ -254,7 +253,6 @@ struct TodayView: View {
             reduceTransparency ? CookieColor.cream : CookieColor.sage,
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
-        .accessibilityIdentifier("today-paused-banner")
     }
 
     private var liveCodesSection: some View {
@@ -369,7 +367,6 @@ struct TodayView: View {
             CookieColor.card,
             in: RoundedRectangle(cornerRadius: 20, style: .continuous)
         )
-        .accessibilityIdentifier("today-attention-card")
     }
 
     private func attentionRow(_ item: TodayAttentionItem) -> some View {
@@ -404,7 +401,6 @@ struct TodayView: View {
             .padding(.trailing, 16)
         }
         .padding(.leading, 4)
-        .accessibilityIdentifier("today-item-\(item.id)")
     }
 
     private func attentionRowText(_ item: TodayAttentionItem) -> some View {

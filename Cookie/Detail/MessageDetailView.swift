@@ -212,7 +212,6 @@ struct MessageDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-        .accessibilityIdentifier("detail-reply-bar")
     }
 
     private var senderHeader: some View {

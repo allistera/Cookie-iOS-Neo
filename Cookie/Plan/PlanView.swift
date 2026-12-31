@@ -184,7 +184,6 @@ struct PlanView: View {
                                 }
                             }
                         }
-                        .accessibilityIdentifier("plan-without-time-section")
                     }
                 }
             }
@@ -194,7 +193,6 @@ struct PlanView: View {
         }
         .refreshable { await planStore.refresh() }
         .animation(reduceMotion ? nil : .default, value: planStore.weekDaySections.count)
-        .accessibilityIdentifier("plan-week-scroll")
     }
 
     private var dayStrip: some View {
@@ -370,7 +368,6 @@ struct PlanView: View {
             .padding(.bottom, 32)
         }
         .refreshable { await planStore.refresh() }
-        .accessibilityIdentifier("plan-projects-scroll")
     }
 
     private func projectCardSection(_ node: ProjectNode) -> some View {

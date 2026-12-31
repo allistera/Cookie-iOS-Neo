@@ -13,7 +13,7 @@ final class PhaseThreeUITests: XCTestCase {
 
         // Today loads with next event hero card and attention list.
         XCTAssertTrue(app.staticTexts["today-availability-heading"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.otherElements["today-next-event-card"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["today-next-event-card"].waitForExistence(timeout: 5))
 
         // Pause inbox and verify paused banner + Resume button.
         let pauseButton = app.buttons["today-pause-button"]

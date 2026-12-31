@@ -140,7 +140,6 @@ struct DocumentsView: View {
                             CookieColor.card,
                             in: RoundedRectangle(cornerRadius: 20, style: .continuous)
                         )
-                        .accessibilityIdentifier("documents-list-card")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -148,7 +147,6 @@ struct DocumentsView: View {
                 .padding(.bottom, 32)
             }
             .refreshable { await documentsStore.refresh() }
-            .accessibilityIdentifier("documents-scroll-view")
         }
     }
 

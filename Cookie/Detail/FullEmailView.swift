@@ -61,7 +61,6 @@ struct FullEmailView: View {
             reduceTransparency ? CookieColor.cream : CookieColor.sage.opacity(0.7),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .accessibilityIdentifier("remote-images-blocked-banner")
     }
 
     @ViewBuilder

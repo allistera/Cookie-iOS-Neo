@@ -1,7 +1,7 @@
 #!/bin/bash
-# Picks and boots the smallest or largest available iOS 27 iPhone simulator,
-# writing `udid` and `name` cleanly to GITHUB_OUTPUT without polluting it with
-# simctl progress output.
+# Picks (or creates on the installed iOS 27 runtime) and boots the smallest or
+# largest supported iOS 27 iPhone simulator, writing `udid` and `name` cleanly
+# to GITHUB_OUTPUT without polluting it with simctl progress output.
 set -euo pipefail
 
 MODE="${1:-smallest}"
@@ -16,6 +16,9 @@ mode = sys.argv[1]
 inventory = json.loads(
     subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"])
 )
+devicetypes = json.loads(
+    subprocess.check_output(["xcrun", "simctl", "list", "devicetypes", "--json"])
+)["devicetypes"]
 
 ios_runtimes = sorted(
     [k for k in inventory["devices"] if k.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27")],
@@ -29,14 +32,20 @@ if not ios_runtimes:
 if not ios_runtimes:
     raise SystemExit("No available iOS simulator runtimes found")
 
+# Prefer the iOS 27 runtime with the most available standard iPhones.
+runtime = max(
+    ios_runtimes,
+    key=lambda r: sum(
+        1 for d in inventory["devices"][r]
+        if d.get("isAvailable") and d["name"].startswith("iPhone") and "Duo" not in d["name"]
+    ),
+)
+
 iphones = [
-    d for d in inventory["devices"][ios_runtimes[0]]
+    d for d in inventory["devices"][runtime]
     if d.get("isAvailable") and d["name"].startswith("iPhone")
 ]
-if not iphones:
-    raise SystemExit(f"No available iPhone simulators found in {ios_runtimes[0]}")
-
-print("Available iPhones:", [d["name"] for d in iphones], file=sys.stderr)
+print(f"Runtime {runtime} available iPhones:", [d["name"] for d in iphones], file=sys.stderr)
 
 smallest_priority = [
     "iPhone SE (3rd generation)",
@@ -60,12 +69,28 @@ largest_priority = [
 
 priority = smallest_priority if mode == "smallest" else largest_priority
 by_name = {d["name"]: d for d in iphones}
-non_duo = [d for d in iphones if "Duo" not in d["name"]]
-fallback_pool = non_duo if non_duo else iphones
-chosen = next(
-    (by_name[name] for name in priority if name in by_name),
-    fallback_pool[0 if mode == "smallest" else -1],
-)
+chosen = next((by_name[name] for name in priority if name in by_name), None)
+
+if chosen is None:
+    # Create the preferred supported iPhone on this runtime if not pre-created.
+    dt_by_name = {dt["name"]: dt["identifier"] for dt in devicetypes}
+    for name in priority:
+        if name in dt_by_name:
+            try:
+                udid = subprocess.check_output(
+                    ["xcrun", "simctl", "create", f"Cookie-CI-{name}", dt_by_name[name], runtime],
+                    stderr=sys.stderr,
+                ).decode().strip()
+                chosen = {"name": name, "udid": udid, "state": "Shutdown"}
+                print(f"Created {name} ({udid}) on {runtime}", file=sys.stderr)
+                break
+            except subprocess.CalledProcessError:
+                continue
+
+if chosen is None:
+    if not iphones:
+        raise SystemExit(f"No available iPhone simulators found in {runtime}")
+    chosen = iphones[0 if mode == "smallest" else -1]
 
 print(f"Selected ({mode}): {chosen['name']} ({chosen['udid']})", file=sys.stderr)
 
