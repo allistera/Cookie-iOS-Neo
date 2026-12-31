@@ -24,10 +24,17 @@ private actor StubMailNetworking: MailNetworking {
     func setBody(_ body: MessageBody) { bodies[body.id] = body }
     func setSearch(_ emails: [EmailSummary]) { searchResults = emails }
 
-    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+    func get<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder
+    ) async throws -> Response {
         if let failWith { throw failWith }
         let encoder = JSONEncoder.cookieAPI()
-        let decoder = JSONDecoder.cookieAPI()
+
+        if endpoint.path == "/drafts" {
+            let data = try JSONEncoder.cookieCamelCase().encode(DraftListResponse(drafts: []))
+            return try decoder.decode(Response.self, from: data)
+        }
 
         if endpoint.path == "/emails" {
             let label = endpoint.queryItems.first(where: { $0.name == "label" })?.value
@@ -62,7 +69,8 @@ private actor StubMailNetworking: MailNetworking {
     func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
     ) async throws -> Response {
         if let failWith { throw failWith }
         if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
@@ -74,12 +82,24 @@ private actor StubMailNetworking: MailNetworking {
     func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
     ) async throws -> Response {
         if let failWith { throw failWith }
         if let patch = body as? MessagePatchRequest {
             recordedPatches.append(patch)
         }
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        throw APIError.decoding
+    }
+
+    func delete<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        if let failWith { throw failWith }
         if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
             return empty
         }

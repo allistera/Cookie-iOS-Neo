@@ -3,6 +3,10 @@ import SwiftUI
 struct MessageDetailView: View {
     @State private var detailStore: MessageDetailStore
     @State private var showSnoozeSheet = false
+    @State private var showReplySheet = false
+
+    private let mailStore: MailStore
+    private let client: any MailNetworking
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -13,6 +17,8 @@ struct MessageDetailView: View {
         cache: any MailCaching,
         mailStore: MailStore
     ) {
+        self.mailStore = mailStore
+        self.client = client
         _detailStore = State(
             initialValue: MessageDetailStore(
                 email: email,
@@ -21,11 +27,18 @@ struct MessageDetailView: View {
                 onMarkedRead: { id, isUnread in
                     mailStore.applyReadLocally(id: id, isUnread: isUnread)
                 },
-                onArchivedOrSnoozed: { id in
+                onArchived: { archivedEmail in
+                    mailStore.recordArchivedExternally(archivedEmail)
+                },
+                onSnoozed: { id in
                     mailStore.removeLocally(id: id)
                 }
             )
         )
+    }
+
+    private var existingReplyDraft: DraftSummary? {
+        mailStore.replyDraft(for: detailStore.email.id)
     }
 
     var body: some View {
@@ -51,10 +64,13 @@ struct MessageDetailView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
-            .padding(.bottom, 32)
+            .padding(.bottom, 24)
         }
         .background(CookieColor.page.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            replyActionBar
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -70,6 +86,15 @@ struct MessageDetailView: View {
                 .accessibilityIdentifier("detail-archive-button")
 
                 Menu {
+                    Button {
+                        showReplySheet = true
+                    } label: {
+                        Label(
+                            existingReplyDraft != nil ? "Review reply" : "Reply",
+                            systemImage: "arrowshape.turn.up.left"
+                        )
+                    }
+
                     Button {
                         showSnoozeSheet = true
                     } label: {
@@ -110,6 +135,16 @@ struct MessageDetailView: View {
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showReplySheet) {
+            ReplySheet(
+                mode: .reply(detailStore.email),
+                existingDraft: existingReplyDraft,
+                client: client,
+                mailStore: mailStore
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         .alert(
             "Couldn’t finish that",
             isPresented: Binding(
@@ -126,6 +161,46 @@ struct MessageDetailView: View {
         .task {
             await detailStore.load()
         }
+    }
+
+    private var replyActionBar: some View {
+        let hasDraft = existingReplyDraft != nil
+        let bar = HStack(spacing: 12) {
+            Text(hasDraft ? "Reply ready" : "Reply to \(detailStore.email.senderName)")
+                .font(.headline)
+                .foregroundStyle(CookieColor.forest)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Button(hasDraft ? "Review" : "Reply") {
+                showReplySheet = true
+            }
+            .font(.headline)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .tint(CookieColor.forest)
+            .frame(minHeight: 44)
+            .accessibilityLabel(hasDraft ? "Review ready reply" : "Write a reply")
+            .accessibilityIdentifier("detail-reply-button")
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+
+        return Group {
+            if reduceTransparency {
+                bar
+                    .background(CookieColor.card, in: Capsule())
+                    .overlay(Capsule().stroke(CookieColor.hairline, lineWidth: 1))
+            } else {
+                bar
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("detail-reply-bar")
     }
 
     private var senderHeader: some View {

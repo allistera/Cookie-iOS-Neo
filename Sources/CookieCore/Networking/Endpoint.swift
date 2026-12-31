@@ -37,9 +37,19 @@ public enum CookieAPIEndpoints {
     public static let messagesHost = "messages-api.infinitywave.online"
     public static let searchHost = "search-api.infinitywave.online"
     public static let notificationsHost = "notifications-api.infinitywave.online"
+    public static let draftsHost = "drafts-api.infinitywave.online"
+    public static let sendHost = "send-api.infinitywave.online"
+    public static let aiHost = "ai-api.infinitywave.online"
 
     public static let messages = Endpoint(host: messagesHost, path: "/messages")
     public static let wsTicket = Endpoint(host: notificationsHost, path: "/ws-ticket")
+    public static let drafts = Endpoint(host: draftsHost, path: "/drafts")
+    public static let send = Endpoint(host: sendHost, path: "/send")
+    public static let aiCompose = Endpoint(host: aiHost, path: "/compose", timeoutInterval: 30)
+
+    public static func draft(id: String) -> Endpoint {
+        Endpoint(host: draftsHost, path: "/drafts/\(id)")
+    }
 
     public static func emails(
         segment: MailSegment,

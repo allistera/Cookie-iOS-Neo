@@ -51,7 +51,9 @@ actor UITestMailClient: MailNetworking {
     private var needsYou: [EmailSummary]
     private var feed: [EmailSummary]
     private var paperTrail: [EmailSummary]
+    private var archived: [String: EmailSummary] = [:]
     private var bodies: [String: MessageBody]
+    private var drafts: [String: DraftDetail]
 
     init(emptyInbox: Bool, offline: Bool) {
         self.isOffline = offline
@@ -142,14 +144,31 @@ actor UITestMailClient: MailNetworking {
                 threadSummary: "Confirmed rail booking for 29 December, total £34.50."
             ),
         ]
+
+        if emptyInbox {
+            self.drafts = [:]
+        } else {
+            self.drafts = [
+                "draft-timesheet": DraftDetail(
+                    id: "draft-timesheet",
+                    to: "abhishek@company.example",
+                    subject: "December timesheet approval",
+                    text: "Hi Abhishek,\n\nThanks for the reminder. I'll submit the missing December days by the 31st. Could you approve them once they're in?\n\nAllister",
+                    replyToMessageId: "msg-timesheet",
+                    updatedAt: ISO8601Date.format(now),
+                    isAiGenerated: true
+                )
+            ]
+        }
     }
 
-    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
-        if isOffline {
-            throw APIError.offline
-        }
-        let encoder = JSONEncoder.cookieAPI()
-        let decoder = JSONDecoder.cookieAPI()
+    func get<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        if isOffline { throw APIError.offline }
+        let snakeEncoder = JSONEncoder.cookieAPI()
+        let camelEncoder = JSONEncoder.cookieCamelCase()
 
         if endpoint.path == "/emails" {
             let folder = endpoint.queryItems.first(where: { $0.name == "folder" })?.value
@@ -159,7 +178,7 @@ actor UITestMailClient: MailNetworking {
             case ("label", "Paper Trail"): paperTrail
             default: needsYou
             }
-            let data = try encoder.encode(EmailsPageResponse(emails: rows, nextCursor: nil))
+            let data = try snakeEncoder.encode(EmailsPageResponse(emails: rows, nextCursor: nil))
             return try decoder.decode(Response.self, from: data)
         }
 
@@ -167,7 +186,30 @@ actor UITestMailClient: MailNetworking {
            let id = endpoint.queryItems.first(where: { $0.name == "id" })?.value,
            let body = bodies[id]
         {
-            let data = try encoder.encode(body)
+            let data = try snakeEncoder.encode(body)
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/drafts" {
+            let summaries = drafts.values.map {
+                DraftSummary(
+                    id: $0.id,
+                    to: $0.to,
+                    subject: $0.subject,
+                    preview: String($0.text.prefix(140)),
+                    replyToMessageId: $0.replyToMessageId,
+                    updatedAt: $0.updatedAt,
+                    isAiGenerated: $0.isAiGenerated
+                )
+            }
+            let data = try camelEncoder.encode(DraftListResponse(drafts: summaries))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path.hasPrefix("/drafts/") {
+            let id = String(endpoint.path.dropFirst("/drafts/".count))
+            guard let detail = drafts[id] else { throw APIError.server(status: 404) }
+            let data = try camelEncoder.encode(DraftDetailResponse(draft: detail))
             return try decoder.decode(Response.self, from: data)
         }
 
@@ -179,7 +221,7 @@ actor UITestMailClient: MailNetworking {
                     || email.displaySubject.lowercased().contains(query)
                     || email.previewText.lowercased().contains(query)
             }
-            let data = try encoder.encode(
+            let data = try snakeEncoder.encode(
                 UITestSearchWire(query: query, results: matches, estimatedTotalHits: matches.count)
             )
             return try decoder.decode(Response.self, from: data)
@@ -191,9 +233,44 @@ actor UITestMailClient: MailNetworking {
     func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
+        let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path == "/send" {
+            let data = try camelEncoder.encode(SendEmailResponse(id: "sent-1", messageId: "sent-msg-1"))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/drafts", let save = body as? DraftSaveRequest {
+            let id = "draft-\(UUID().uuidString.prefix(8))"
+            let detail = DraftDetail(
+                id: id,
+                to: save.to,
+                subject: save.subject,
+                text: save.text,
+                replyToMessageId: save.replyToMessageId,
+                updatedAt: ISO8601Date.format(Date()),
+                isAiGenerated: false
+            )
+            drafts[id] = detail
+            let data = try camelEncoder.encode(DraftDetailResponse(draft: detail))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/compose" {
+            let response = AIComposeResponse(
+                draft: AIComposeDraft(
+                    subject: "Re: Follow-up",
+                    text: "Thanks for the update. I'll take care of this shortly.\n\nAllister"
+                )
+            )
+            let data = try camelEncoder.encode(response)
+            return try decoder.decode(Response.self, from: data)
+        }
+
         if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
             return empty
         }
@@ -203,11 +280,43 @@ actor UITestMailClient: MailNetworking {
     func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
+        let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path.hasPrefix("/drafts/"), let save = body as? DraftSaveRequest {
+            let id = String(endpoint.path.dropFirst("/drafts/".count))
+            let existingAI = drafts[id]?.isAiGenerated ?? false
+            let updated = DraftDetail(
+                id: id,
+                to: save.to,
+                subject: save.subject,
+                text: save.text,
+                replyToMessageId: save.replyToMessageId,
+                updatedAt: ISO8601Date.format(Date()),
+                isAiGenerated: existingAI
+            )
+            drafts[id] = updated
+            let data = try camelEncoder.encode(DraftDetailResponse(draft: updated))
+            return try decoder.decode(Response.self, from: data)
+        }
+
         if let patch = body as? MessagePatchRequest {
-            if patch.isArchived == true || patch.scheduledFor != nil {
+            if patch.isArchived == true {
+                if let match = (needsYou + feed + paperTrail).first(where: { $0.id == patch.id }) {
+                    archived[patch.id] = match
+                }
+                needsYou.removeAll { $0.id == patch.id }
+                feed.removeAll { $0.id == patch.id }
+                paperTrail.removeAll { $0.id == patch.id }
+            } else if patch.isArchived == false, let restored = archived.removeValue(forKey: patch.id) {
+                if !needsYou.contains(where: { $0.id == restored.id }) {
+                    needsYou.insert(restored, at: 0)
+                }
+            }
+            if patch.scheduledFor != nil {
                 needsYou.removeAll { $0.id == patch.id }
                 feed.removeAll { $0.id == patch.id }
                 paperTrail.removeAll { $0.id == patch.id }
@@ -223,6 +332,21 @@ actor UITestMailClient: MailNetworking {
                     paperTrail[index].isUnread = unread
                 }
             }
+        }
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        throw APIError.decoding
+    }
+
+    func delete<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        if isOffline { throw APIError.offline }
+        if endpoint.path.hasPrefix("/drafts/") {
+            let id = String(endpoint.path.dropFirst("/drafts/".count))
+            drafts.removeValue(forKey: id)
         }
         if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
             return empty

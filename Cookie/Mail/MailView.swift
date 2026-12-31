@@ -10,6 +10,7 @@ struct MailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var snoozeTarget: EmailSummary?
+    @State private var showComposeSheet = false
 
     var body: some View {
         NavigationStack {
@@ -33,8 +34,15 @@ struct MailView: View {
             .background(CookieColor.page.ignoresSafeArea())
             .navigationTitle("Mail")
             .navigationBarTitleDisplayMode(.large)
+            .safeAreaInset(edge: .bottom) {
+                if let undoable = mailStore.pendingUndoArchive {
+                    undoArchiveBanner(for: undoable)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .default, value: mailStore.pendingUndoArchive?.id)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Section(profile.email ?? profile.name) {
                             Button {
@@ -53,6 +61,16 @@ struct MailView: View {
                     }
                     .accessibilityIdentifier("account-menu-button")
                 }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showComposeSheet = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .accessibilityLabel("New email")
+                    }
+                    .accessibilityIdentifier("mail-compose-button")
+                }
             }
             .navigationDestination(for: EmailSummary.self) { email in
                 MessageDetailView(
@@ -67,6 +85,16 @@ struct MailView: View {
                     Task { _ = await mailStore.snooze(email, until: targetDate) }
                 }
                 .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showComposeSheet) {
+                ReplySheet(
+                    mode: .compose,
+                    existingDraft: nil,
+                    client: client,
+                    mailStore: mailStore
+                )
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
             .alert(
@@ -97,7 +125,10 @@ struct MailView: View {
             List {
                 ForEach(emails) { email in
                     NavigationLink(value: email) {
-                        EmailRowView(email: email)
+                        EmailRowView(
+                            email: email,
+                            hasReplyReady: mailStore.hasReplyReady(for: email.id)
+                        )
                     }
                     .listRowBackground(CookieColor.page)
                     .listRowSeparatorTint(CookieColor.hairline)
@@ -218,6 +249,54 @@ struct MailView: View {
                 .accessibilityIdentifier("mail-error-state")
             }
         }
+    }
+
+    private func undoArchiveBanner(for undoable: UndoableArchive) -> some View {
+        let bar = HStack(spacing: 12) {
+            Text("Archived")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(CookieColor.forest)
+
+            Spacer(minLength: 8)
+
+            Button("Undo") {
+                Task { _ = await mailStore.undoLastArchive() }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .tint(CookieColor.forest)
+            .frame(minHeight: 44)
+            .accessibilityLabel("Undo archive of \(undoable.email.displaySubject)")
+            .accessibilityIdentifier("undo-archive-button")
+
+            Button {
+                mailStore.dismissUndoArchive()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CookieColor.secondaryText)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("Dismiss archived notice")
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+
+        return Group {
+            if reduceTransparency {
+                bar
+                    .background(CookieColor.card, in: Capsule())
+                    .overlay(Capsule().stroke(CookieColor.hairline, lineWidth: 1))
+            } else {
+                bar
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("undo-archive-banner")
     }
 
     private var offlineBanner: some View {

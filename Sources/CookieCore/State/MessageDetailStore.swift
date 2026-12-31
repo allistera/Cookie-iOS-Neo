@@ -19,7 +19,8 @@ public final class MessageDetailStore {
     private let client: any MailNetworking
     private let cache: any MailCaching
     private let onMarkedRead: @MainActor (String, Bool) -> Void
-    private let onArchivedOrSnoozed: @MainActor (String) -> Void
+    private let onArchived: @MainActor (EmailSummary) -> Void
+    private let onSnoozed: @MainActor (String) -> Void
     private var hasMarkedRead = false
 
     public init(
@@ -28,13 +29,15 @@ public final class MessageDetailStore {
         cache: any MailCaching,
         initialBody: MessageBody? = nil,
         onMarkedRead: @escaping @MainActor (String, Bool) -> Void = { _, _ in },
-        onArchivedOrSnoozed: @escaping @MainActor (String) -> Void = { _ in }
+        onArchived: @escaping @MainActor (EmailSummary) -> Void = { _ in },
+        onSnoozed: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.email = email
         self.client = client
         self.cache = cache
         self.onMarkedRead = onMarkedRead
-        self.onArchivedOrSnoozed = onArchivedOrSnoozed
+        self.onArchived = onArchived
+        self.onSnoozed = onSnoozed
         if let initialBody {
             self.bodyPhase = .loaded(initialBody, isFromOfflineCache: false)
         }
@@ -117,7 +120,7 @@ public final class MessageDetailStore {
                 body: MessagePatchRequest(id: email.id, isArchived: true)
             )
             await cache.updateEmailState(id: email.id, isUnread: nil, removeFromAllSegments: true)
-            onArchivedOrSnoozed(email.id)
+            onArchived(email)
             return true
         } catch let error as APIError {
             actionError = error.userMessage
@@ -135,7 +138,7 @@ public final class MessageDetailStore {
                 body: MessagePatchRequest(id: email.id, scheduledFor: date)
             )
             await cache.updateEmailState(id: email.id, isUnread: nil, removeFromAllSegments: true)
-            onArchivedOrSnoozed(email.id)
+            onSnoozed(email.id)
             return true
         } catch let error as APIError {
             actionError = error.userMessage

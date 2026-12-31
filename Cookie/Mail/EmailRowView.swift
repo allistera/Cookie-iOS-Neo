@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EmailRowView: View {
     let email: EmailSummary
+    var hasReplyReady: Bool = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -21,8 +22,8 @@ struct EmailRowView: View {
                     .foregroundStyle(CookieColor.forest)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
 
-                if !email.previewText.isEmpty {
-                    Text(email.previewText)
+                if !composedPreview.isEmpty {
+                    Text(composedPreview)
                         .font(.subheadline)
                         .foregroundStyle(CookieColor.secondaryText)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
@@ -34,6 +35,14 @@ struct EmailRowView: View {
         .accessibilityLabel(accessibilitySummary)
         .accessibilityHint("Opens message key points and full email.")
         .accessibilityIdentifier("email-row-\(email.id)")
+    }
+
+    private var composedPreview: String {
+        let base = email.previewText
+        if hasReplyReady {
+            return base.isEmpty ? "Reply ready." : "\(base) Reply ready."
+        }
+        return base
     }
 
     @ViewBuilder
@@ -68,7 +77,7 @@ struct EmailRowView: View {
         if email.isUnread { parts.append("Unread") }
         parts.append(email.displayName)
         parts.append(email.displaySubject)
-        if !email.previewText.isEmpty { parts.append(email.previewText) }
+        if !composedPreview.isEmpty { parts.append(composedPreview) }
         parts.append(email.formattedDetailDate())
         return parts.joined(separator: ". ")
     }

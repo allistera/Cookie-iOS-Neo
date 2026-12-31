@@ -53,32 +53,52 @@ public struct TokenProvider: Sendable {
 }
 
 public protocol MailNetworking: Sendable {
-    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response
+    func get<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder
+    ) async throws -> Response
+
     func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
     ) async throws -> Response
+
     func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
+    ) async throws -> Response
+
+    func delete<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder
     ) async throws -> Response
 }
 
 public extension MailNetworking {
+    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+        try await get(endpoint, decoder: .cookieAPI())
+    }
+
     func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body
     ) async throws -> Response {
-        try await post(endpoint, body: body, encoder: .cookieAPI())
+        try await post(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
     }
 
     func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body
     ) async throws -> Response {
-        try await patch(endpoint, body: body, encoder: .cookieAPI())
+        try await patch(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
+    }
+
+    func delete<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+        try await delete(endpoint, decoder: .cookieAPI())
     }
 }
 
@@ -105,30 +125,43 @@ public struct APIClient: MailNetworking, Sendable {
         self.transport = transport
     }
 
-    public func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
-        try await request(endpoint, method: "GET", body: nil)
+    public func get<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder = .cookieAPI()
+    ) async throws -> Response {
+        try await request(endpoint, method: "GET", body: nil, decoder: decoder)
     }
 
     public func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder = .cookieAPI()
+        encoder: JSONEncoder = .cookieAPI(),
+        decoder: JSONDecoder = .cookieAPI()
     ) async throws -> Response {
-        try await request(endpoint, method: "POST", body: try encoder.encode(body))
+        try await request(endpoint, method: "POST", body: try encoder.encode(body), decoder: decoder)
     }
 
     public func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body,
-        encoder: JSONEncoder = .cookieAPI()
+        encoder: JSONEncoder = .cookieAPI(),
+        decoder: JSONDecoder = .cookieAPI()
     ) async throws -> Response {
-        try await request(endpoint, method: "PATCH", body: try encoder.encode(body))
+        try await request(endpoint, method: "PATCH", body: try encoder.encode(body), decoder: decoder)
+    }
+
+    public func delete<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        decoder: JSONDecoder = .cookieAPI()
+    ) async throws -> Response {
+        try await request(endpoint, method: "DELETE", body: nil, decoder: decoder)
     }
 
     private func request<Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         method: String,
-        body: Data?
+        body: Data?,
+        decoder: JSONDecoder
     ) async throws -> Response {
         guard endpoint.url != nil else { throw APIError.invalidRequest }
 
@@ -158,7 +191,7 @@ public struct APIClient: MailNetworking, Sendable {
             return empty
         }
         do {
-            return try JSONDecoder.cookieAPI().decode(Response.self, from: data)
+            return try decoder.decode(Response.self, from: data)
         } catch {
             throw APIError.decoding
         }

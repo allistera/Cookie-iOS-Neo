@@ -25,9 +25,16 @@ public enum ISO8601Date {
 }
 
 public extension JSONDecoder {
+    /// Decodes Workers that emit snake_case keys (`emails`, `messages`, `search`).
     static func cookieAPI() -> JSONDecoder {
-        let decoder = JSONDecoder()
+        let decoder = cookieCamelCase()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+
+    /// Decodes Workers that emit camelCase keys (`drafts`, `send`, `ai`).
+    static func cookieCamelCase() -> JSONDecoder {
+        let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let text = try container.decode(String.self)
@@ -44,9 +51,16 @@ public extension JSONDecoder {
 }
 
 public extension JSONEncoder {
+    /// Encodes request bodies with snake_case keys (`messages`).
     static func cookieAPI() -> JSONEncoder {
-        let encoder = JSONEncoder()
+        let encoder = cookieCamelCase()
         encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }
+
+    /// Encodes request bodies with camelCase keys (`drafts`, `send`, `ai`).
+    static func cookieCamelCase() -> JSONEncoder {
+        let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
             try container.encode(ISO8601Date.format(date))
