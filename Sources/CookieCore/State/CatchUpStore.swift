@@ -103,11 +103,6 @@ public final class CatchUpStore {
             )
         }
 
-        let dateFormatter = DateFormatter()
-        dateFormatter.locale = Locale(identifier: "en_GB")
-        dateFormatter.calendar = calendar
-        dateFormatter.dateFormat = "d MMMM"
-
         let decisionKeywords = ["agreed", "confirmed", "approved", "decided", "final", "end on", "will have"]
         let meetingKeywords = ["meeting", "cancelled", "canceled", "rescheduled", "moved", "review", "standup", "sync"]
 
@@ -117,7 +112,7 @@ public final class CatchUpStore {
         for item in timeline where item.kind == "mail_received" {
             let lower = item.title.lowercased()
             let sender = item.person?.displayName ?? ""
-            let dateStr = dateFormatter.string(from: item.at)
+            let dateStr = CookieDateFormatters.format(item.at, dateFormat: "d MMMM", calendar: calendar)
             let subtitle = sender.isEmpty ? dateStr : "\(sender) on \(dateStr)"
 
             if meetingKeywords.contains(where: { lower.contains($0) }) {
@@ -136,19 +131,13 @@ public final class CatchUpStore {
     }
 
     private func formatRange(start: Date, end: Date) -> String {
-        let dayOnly = DateFormatter()
-        dayOnly.locale = Locale(identifier: "en_GB")
-        dayOnly.calendar = calendar
-        dayOnly.dateFormat = "d"
-
-        let dayMonth = DateFormatter()
-        dayMonth.locale = Locale(identifier: "en_GB")
-        dayMonth.calendar = calendar
-        dayMonth.dateFormat = "d MMMM"
-
         if calendar.component(.month, from: start) == calendar.component(.month, from: end) {
-            return "\(dayOnly.string(from: start)) to \(dayMonth.string(from: end))"
+            let startDay = CookieDateFormatters.format(start, dateFormat: "d", calendar: calendar)
+            let endFull = CookieDateFormatters.format(end, dateFormat: "d MMMM", calendar: calendar)
+            return "\(startDay) to \(endFull)"
         }
-        return "\(dayMonth.string(from: start)) to \(dayMonth.string(from: end))"
+        let startFull = CookieDateFormatters.format(start, dateFormat: "d MMMM", calendar: calendar)
+        let endFull = CookieDateFormatters.format(end, dateFormat: "d MMMM", calendar: calendar)
+        return "\(startFull) to \(endFull)"
     }
 }

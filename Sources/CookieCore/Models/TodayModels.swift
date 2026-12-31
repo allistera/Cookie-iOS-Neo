@@ -42,20 +42,15 @@ public enum CalendarDayFormat {
             return ("Due tomorrow", true)
         }
         if dayDelta <= 5 {
-            let weekday = DateFormatter()
-            weekday.locale = locale
-            weekday.calendar = calendar
-            weekday.dateFormat = "EEEE"
-            return ("Due \(weekday.string(from: due))", dayDelta <= 3)
+            let dayName = CookieDateFormatters.format(due, dateFormat: "EEEE", calendar: calendar, locale: locale)
+            return ("Due \(dayName)", dayDelta <= 3)
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.dateFormat = calendar.component(.year, from: due) == calendar.component(.year, from: now)
+        let format = calendar.component(.year, from: due) == calendar.component(.year, from: now)
             ? "d MMMM"
             : "d MMMM yyyy"
-        return ("Due \(formatter.string(from: due))", false)
+        let formatted = CookieDateFormatters.format(due, dateFormat: format, calendar: calendar, locale: locale)
+        return ("Due \(formatted)", false)
     }
 }
 

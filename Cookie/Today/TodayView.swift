@@ -164,18 +164,22 @@ struct TodayView: View {
         case .loaded:
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    headerSection
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        VStack(alignment: .leading, spacing: 20) {
+                            headerSection(at: context.date)
 
-                    if todayStore.isPaused {
-                        pausedBanner
-                    }
+                            if todayStore.isPaused {
+                                pausedBanner
+                            }
 
-                    if !todayStore.activeCodes.isEmpty {
-                        liveCodesSection
-                    }
+                            if !todayStore.activeCodes.isEmpty {
+                                liveCodesSection
+                            }
 
-                    if let next = todayStore.nextEvent {
-                        nextEventCard(next)
+                            if let next = todayStore.nextEvent(at: context.date) {
+                                nextEventCard(next, now: context.date)
+                            }
+                        }
                     }
 
                     if !todayStore.attentionItems.isEmpty {
@@ -203,14 +207,14 @@ struct TodayView: View {
         }
     }
 
-    private var headerSection: some View {
+    private func headerSection(at referenceDate: Date) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(todayStore.dateHeading)
                 .font(.subheadline)
                 .foregroundStyle(CookieColor.secondaryText)
                 .accessibilityIdentifier("today-date-heading")
 
-            Text(todayStore.availabilityHeading)
+            Text(todayStore.availabilityHeading(at: referenceDate))
                 .font(.largeTitle.bold())
                 .foregroundStyle(CookieColor.forest)
                 .fixedSize(horizontal: false, vertical: true)
@@ -295,8 +299,8 @@ struct TodayView: View {
         }
     }
 
-    private func nextEventCard(_ event: CalendarEvent) -> some View {
-        let countdown = event.countdownText(from: Date())
+    private func nextEventCard(_ event: CalendarEvent, now: Date) -> some View {
+        let countdown = event.countdownText(from: now)
         let startLabel = event.start ?? ""
 
         return Group {
@@ -371,7 +375,11 @@ struct TodayView: View {
     private func attentionRow(_ item: TodayAttentionItem) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Button {
-                Task { _ = await todayStore.complete(item) }
+                Task {
+                    if await todayStore.complete(item), let messageID = item.messageID {
+                        mailStore.removeLocally(id: messageID)
+                    }
+                }
             } label: {
                 Image(systemName: "circle")
                     .font(.title2)

@@ -42,15 +42,6 @@ public final class PlanStore {
         let monday = startOfMondayWeek(for: current)
         let todayISO = CalendarDayFormat.isoDate(current, calendar: calendar)
 
-        let letterFormatter = DateFormatter()
-        letterFormatter.locale = Locale(identifier: "en_GB")
-        letterFormatter.calendar = calendar
-        letterFormatter.dateFormat = "EEEEE"
-
-        let dayFormatter = DateFormatter()
-        dayFormatter.calendar = calendar
-        dayFormatter.dateFormat = "d"
-
         return (0..<7).compactMap { offset in
             guard let date = calendar.date(byAdding: .day, value: offset, to: monday) else {
                 return nil
@@ -59,8 +50,8 @@ public final class PlanStore {
             return PlanDayStripItem(
                 id: iso,
                 date: date,
-                weekdayLetter: letterFormatter.string(from: date),
-                dayNumber: dayFormatter.string(from: date),
+                weekdayLetter: CookieDateFormatters.format(date, dateFormat: "EEEEE", calendar: calendar),
+                dayNumber: CookieDateFormatters.format(date, dateFormat: "d", calendar: calendar),
                 isToday: iso == todayISO
             )
         }
@@ -74,15 +65,10 @@ public final class PlanStore {
             calendar: calendar
         )
 
-        let weekdayFormatter = DateFormatter()
-        weekdayFormatter.locale = Locale(identifier: "en_GB")
-        weekdayFormatter.calendar = calendar
-        weekdayFormatter.dateFormat = "EEEE"
-
         let openTasks = taskItems.filter { !$0.isCompleted && $0.parentId == nil }
         var sections: [PlanWeekDaySection] = []
 
-        for day in weekDays where day.id >= selectedDayISO || day.id >= todayISO {
+        for day in weekDays where day.id >= selectedDayISO {
             var entries: [PlanWeekEntry] = []
 
             for event in weekEvents where event.date == day.id {
@@ -133,7 +119,7 @@ public final class PlanStore {
             } else if day.id == tomorrowISO {
                 "Tomorrow"
             } else {
-                weekdayFormatter.string(from: day.date)
+                CookieDateFormatters.format(day.date, dateFormat: "EEEE", calendar: calendar)
             }
 
             sections.append(PlanWeekDaySection(id: day.id, heading: heading, entries: entries))
@@ -143,19 +129,22 @@ public final class PlanStore {
     }
 
     public var tasksWithoutTime: [PlanTaskItem] {
-        let weekISOs = Set(weekDays.map(\.id))
         return taskItems
             .filter { task in
                 !task.isCompleted
                     && task.parentId == nil
                     && (task.dueTime == nil || task.dueTime?.isEmpty == true)
-                    && (task.dueDate == nil || !weekISOs.contains(task.dueDate ?? ""))
             }
             .sorted { ($0.dueDate ?? "9999-12-31") < ($1.dueDate ?? "9999-12-31") }
     }
 
     public var projectSections: [ProjectSection] {
-        let childrenByParent = Dictionary(grouping: projects.filter { $0.parentId != nil }) { $0.parentId! }
+        var childrenByParent: [String: [TaskProject]] = [:]
+        for project in projects {
+            if let parentId = project.parentId {
+                childrenByParent[parentId, default: []].append(project)
+            }
+        }
         let topLevel = projects.filter { $0.parentId == nil }.sorted { $0.position < $1.position }
 
         var sections: [ProjectSection] = []
@@ -434,14 +423,28 @@ public final class PlanStore {
         }
     }
 
+    public func resetForSignOut() {
+        phase = .idle
+        projects = []
+        taskItems = []
+        weekEvents = []
+        expandedProjectIDs.removeAll()
+        expandedTaskIDs.removeAll()
+        actionError = nil
+        selectedDayISO = CalendarDayFormat.isoDate(now(), calendar: calendar)
+    }
+
     private func buildProjectNode(for project: TaskProject) -> ProjectNode {
         let projectTasks = taskItems
             .filter { $0.projectId == project.id && $0.parentId == nil }
             .sorted { $0.position < $1.position }
         let parentIDs = Set(projectTasks.map(\.id))
-        let subtasks = Dictionary(
-            grouping: taskItems.filter { $0.parentId != nil && parentIDs.contains($0.parentId!) }
-        ) { $0.parentId! }
+        var subtasks: [String: [PlanTaskItem]] = [:]
+        for item in taskItems {
+            if let parentId = item.parentId, parentIDs.contains(parentId) {
+                subtasks[parentId, default: []].append(item)
+            }
+        }
         return ProjectNode(project: project, tasks: projectTasks, subtasksByParentID: subtasks)
     }
 

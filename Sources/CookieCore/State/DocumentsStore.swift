@@ -186,4 +186,14 @@ public final class DocumentsStore {
             return false
         }
     }
+
+    public func resetForSignOut() {
+        phase = .idle
+        folders = []
+        files = []
+        documents = []
+        selectedFolderID = nil
+        isUploading = false
+        actionError = nil
+    }
 }

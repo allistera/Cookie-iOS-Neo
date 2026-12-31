@@ -295,12 +295,9 @@ public struct UnifiedDocumentRow: Hashable, Identifiable, Sendable {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_GB")
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.dateFormat = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let format = calendar.component(.year, from: date) == calendar.component(.year, from: now)
             ? "d MMM"
             : "d MMM yyyy"
-        return formatter.string(from: date)
+        return CookieDateFormatters.format(date, dateFormat: format, calendar: calendar, locale: locale)
     }
 }

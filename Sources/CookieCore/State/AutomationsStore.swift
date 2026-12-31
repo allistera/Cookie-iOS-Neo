@@ -126,6 +126,14 @@ public final class AutomationsStore {
         }
     }
 
+    public func resetForSignOut() {
+        phase = .idle
+        automations = []
+        draftPrompt = ""
+        isCreating = false
+        actionError = nil
+    }
+
     public static func splitPrompt(_ raw: String) -> (name: String, instruction: String) {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let separators = [", ", " -> ", " — ", ": "]

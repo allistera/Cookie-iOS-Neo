@@ -54,6 +54,15 @@ final class AppEnvironment {
         }
     }
 
+    func resetAllStoresForSignOut() {
+        mailStore.resetForSignOut()
+        todayStore.resetForSignOut()
+        planStore.resetForSignOut()
+        automationsStore.resetForSignOut()
+        documentsStore.resetForSignOut()
+        searchStore.resetForSignOut()
+    }
+
     static func live() -> AppEnvironment {
         if UITestLaunchConfig.isEnabled {
             let tempDir = FileManager.default.temporaryDirectory

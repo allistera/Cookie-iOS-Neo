@@ -47,7 +47,7 @@ struct AddDocumentSheet: View {
                         systemImage: "link",
                         identifier: "add-doc-link-button"
                     ) {
-                        prefillClipboardLinkIfValid()
+                        prefillClipboardLinkIfDetected()
                         showLinkAlert = true
                     }
                 }
@@ -225,8 +225,11 @@ struct AddDocumentSheet: View {
         }
     }
 
-    private func prefillClipboardLinkIfValid() {
-        guard let candidate = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+    private func prefillClipboardLinkIfDetected() {
+        // Check `hasURLs` without reading clipboard bytes so iOS doesn't show a
+        // paste prompt when the clipboard holds non-URL text.
+        guard UIPasteboard.general.hasURLs,
+              let candidate = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
               let url = URL(string: candidate),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https"

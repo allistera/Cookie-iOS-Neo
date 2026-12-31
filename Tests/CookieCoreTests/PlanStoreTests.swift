@@ -157,6 +157,11 @@ struct PlanStoreTests {
         #expect(store.weekDaySections.map(\.heading) == ["Today", "Tomorrow"])
         #expect(store.tasksWithoutTime.map(\.id) == ["t-unscheduled"])
 
+        // Selecting Tomorrow in the 7-day strip filters sections starting from Tomorrow.
+        store.selectedDayISO = "2026-12-30"
+        #expect(store.weekDaySections.map(\.heading) == ["Tomorrow"])
+        store.selectedDayISO = "2026-12-29"
+
         // Find a time skips 09:15–10:00 standup and schedules at 10:00 today.
         let slot = await store.scheduleWithFoundTime(unscheduled)
         #expect(slot?.dateISO == "2026-12-29")

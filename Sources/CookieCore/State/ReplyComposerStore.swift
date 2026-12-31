@@ -43,11 +43,20 @@ public final class ReplyComposerStore {
     private var autosaveTask: Task<Void, Never>?
     private var pendingSendFingerprint: SendFingerprint?
     private var pendingRequestID: String?
+    private var lastSavedSnapshot: SendFingerprint?
 
     private struct SendFingerprint: Equatable {
         let to: String
         let subject: String
         let text: String
+    }
+
+    private var currentSnapshot: SendFingerprint {
+        SendFingerprint(
+            to: to.trimmingCharacters(in: .whitespacesAndNewlines),
+            subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
+            text: bodyText
+        )
     }
 
     public init(
@@ -115,7 +124,10 @@ public final class ReplyComposerStore {
     }
 
     public var hasUnsavedContent: Bool {
-        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let lastSavedSnapshot, currentSnapshot == lastSavedSnapshot {
+            return false
+        }
+        return !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || (!isReply && (!to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
     }
@@ -133,6 +145,7 @@ public final class ReplyComposerStore {
             bodyText = draft.text
             updatedAt = draft.updatedAt
             isAIGenerated = draft.isAiGenerated
+            lastSavedSnapshot = currentSnapshot
             loadState = .ready
         } catch is CancellationError {
             return
@@ -235,6 +248,7 @@ public final class ReplyComposerStore {
             let saved = response.draft
             draftID = saved.id
             updatedAt = saved.updatedAt
+            lastSavedSnapshot = currentSnapshot
             onDraftSaved(
                 DraftSummary(
                     id: saved.id,

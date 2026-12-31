@@ -96,10 +96,12 @@ public final class MailStore {
 
     private func performRefresh(segment: MailSegment) async {
         let existing = emailsBySegment[segment] ?? []
+        var loadedCache = false
         if existing.isEmpty {
             if let cached = await cache.loadEmails(for: segment), !cached.isEmpty {
                 emailsBySegment[segment] = cached
             }
+            loadedCache = true
         }
         if (emailsBySegment[segment] ?? []).isEmpty {
             phaseBySegment[segment] = .loading
@@ -120,8 +122,7 @@ public final class MailStore {
             _ = await draftsRefresh
             return
         } catch let error as APIError where error.isOffline {
-            let cached = await cache.loadEmails(for: segment)
-            if let cached {
+            if !loadedCache, let cached = await cache.loadEmails(for: segment) {
                 emailsBySegment[segment] = cached
             }
             let hasData = !(emails(for: segment).isEmpty)
@@ -346,6 +347,19 @@ public final class MailStore {
 
     public func handleRealtimeUpdate() async {
         await refresh(segment: selectedSegment)
+    }
+
+    public func resetForSignOut() {
+        for task in inFlightTasks.values { task.cancel() }
+        inFlightTasks.removeAll()
+        dismissUndoArchive()
+        emailsBySegment.removeAll()
+        nextCursorBySegment.removeAll()
+        phaseBySegment.removeAll()
+        replyDraftsByMessageID.removeAll()
+        isLoadingMore = false
+        actionError = nil
+        selectedSegment = .needsYou
     }
 
     private func captureLocations(for id: String) -> [(segment: MailSegment, index: Int)] {

@@ -48,11 +48,7 @@ public final class TodayStore {
     }
 
     public var dateHeading: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.calendar = calendar
-        formatter.dateFormat = "EEEE d MMMM"
-        return formatter.string(from: now())
+        CookieDateFormatters.format(now(), dateFormat: "EEEE d MMMM", calendar: calendar)
     }
 
     public var activeCodes: [LiveOTPCode] {
@@ -71,22 +67,33 @@ public final class TodayStore {
     }
 
     public var availabilityHeading: String {
+        availabilityHeading(at: now())
+    }
+
+    public func availabilityHeading(at referenceDate: Date) -> String {
         if isPaused {
             return "Inbox paused."
         }
-        let current = now()
-        if let next = nextEvent, let start = next.startDate(calendar: calendar) {
-            if start <= current, let end = next.endDate(calendar: calendar) {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "HH:mm"
-                formatter.calendar = calendar
-                return "Busy until \(formatter.string(from: end))."
+        if let next = nextEvent(at: referenceDate), let start = next.startDate(calendar: calendar) {
+            if start <= referenceDate, let end = next.endDate(calendar: calendar) {
+                let endStr = CookieDateFormatters.format(end, dateFormat: "HH:mm", calendar: calendar)
+                return "Busy until \(endStr)."
             }
             if let startTime = next.start {
                 return "Clear until \(startTime)."
             }
         }
         return "Clear for today."
+    }
+
+    public func nextEvent(at referenceDate: Date) -> CalendarEvent? {
+        todayEvents
+            .filter { !$0.allDay }
+            .sorted { ($0.start ?? "99:99") < ($1.start ?? "99:99") }
+            .first { event in
+                guard let end = event.endDate(calendar: calendar) else { return false }
+                return end > referenceDate
+            }
     }
 
     public var attentionItems: [TodayAttentionItem] {
@@ -269,6 +276,23 @@ public final class TodayStore {
             // stays protected, and re-sync on next refresh.
             return
         }
+    }
+
+    public func removeLocallyByMessageID(_ messageID: String) {
+        tasks.removeAll { $0.messageId == messageID }
+        liveMail.removeAll { $0.id == messageID }
+    }
+
+    public func resetForSignOut() {
+        phase = .idle
+        tasks = []
+        liveCodes = []
+        liveMail = []
+        todayEvents = []
+        dismissedCodeIDs.removeAll()
+        completedItemIDs.removeAll()
+        actionError = nil
+        clearLocalPauseOnSignOut()
     }
 
     public func clearLocalPauseOnSignOut() {

@@ -238,17 +238,14 @@ public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_GB")
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        if calendar.isDate(sentAt, inSameDayAs: now) {
-            formatter.dateFormat = "HH:mm"
+        let format: String = if calendar.isDate(sentAt, inSameDayAs: now) {
+            "HH:mm"
         } else if calendar.component(.year, from: sentAt) == calendar.component(.year, from: now) {
-            formatter.dateFormat = "d MMM"
+            "d MMM"
         } else {
-            formatter.dateFormat = "d MMM yyyy"
+            "d MMM yyyy"
         }
-        return formatter.string(from: sentAt)
+        return CookieDateFormatters.format(sentAt, dateFormat: format, calendar: calendar, locale: locale)
     }
 
     public func formattedDetailDate(
@@ -256,15 +253,10 @@ public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_GB")
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        if calendar.component(.year, from: sentAt) == calendar.component(.year, from: now) {
-            formatter.dateFormat = "d MMMM"
-        } else {
-            formatter.dateFormat = "d MMMM yyyy"
-        }
-        return formatter.string(from: sentAt)
+        let format = calendar.component(.year, from: sentAt) == calendar.component(.year, from: now)
+            ? "d MMMM"
+            : "d MMMM yyyy"
+        return CookieDateFormatters.format(sentAt, dateFormat: format, calendar: calendar, locale: locale)
     }
 }
 

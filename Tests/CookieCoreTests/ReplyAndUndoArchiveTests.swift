@@ -209,11 +209,14 @@ struct ReplyAndUndoArchiveTests {
         await composer.loadExistingDraftIfNeeded()
         #expect(composer.isAIGenerated == true)
         #expect(composer.bodyText == "Hi Abhishek,\n\nI'll submit today.")
+        #expect(composer.hasUnsavedContent == false)
         #expect(await client.sentRequests.isEmpty)
 
         // Edit and save draft before sending.
         composer.bodyText = "Hi Abhishek,\n\nI'll submit by 31 December."
+        #expect(composer.hasUnsavedContent == true)
         await composer.saveDraftNow()
+        #expect(composer.hasUnsavedContent == false)
         #expect(await client.sentRequests.isEmpty)
 
         // First send fails transiently; retry must reuse the exact same requestId.

@@ -45,7 +45,8 @@ struct RootView: View {
                             client: environment.client,
                             cache: environment.cache,
                             profile: profile,
-                            onSignOut: handleSignOut
+                            onSignOut: handleSignOut,
+                            onOpenToday: { selectedTab = .today }
                         )
                     }
 
@@ -85,19 +86,19 @@ struct RootView: View {
                 }
                 .tint(CookieColor.forest)
                 .task {
-                    environment.realtimeClient?.start()
+                    await environment.realtimeClient?.start()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:
-                        environment.realtimeClient?.start()
                         Task {
+                            await environment.realtimeClient?.start()
                             await environment.todayStore.refresh()
                             await environment.mailStore.refresh()
                             await environment.planStore.refresh()
                         }
                     case .background:
-                        environment.realtimeClient?.stop()
+                        Task { await environment.realtimeClient?.stop() }
                     default:
                         break
                     }
@@ -107,8 +108,10 @@ struct RootView: View {
     }
 
     private func handleSignOut() {
-        environment.realtimeClient?.stop()
-        environment.todayStore.clearLocalPauseOnSignOut()
-        Task { await environment.session.signOut() }
+        environment.resetAllStoresForSignOut()
+        Task {
+            await environment.realtimeClient?.stop()
+            await environment.session.signOut()
+        }
     }
 }

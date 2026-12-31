@@ -22,13 +22,13 @@ public enum KeyPointsExtractor {
             source
         }
 
+        let tokenizer = NLTokenizer(unit: .sentence)
         var points: [String] = []
         let lines = excerpt.components(separatedBy: CharacterSet(charactersIn: "\n•"))
         for rawLine in lines {
             let trimmed = stripBulletPrefix(rawLine)
             guard !trimmed.isEmpty else { continue }
 
-            let tokenizer = NLTokenizer(unit: .sentence)
             tokenizer.string = trimmed
             var extractedFromLine = false
             tokenizer.enumerateTokens(in: trimmed.startIndex..<trimmed.endIndex) { range, _ in

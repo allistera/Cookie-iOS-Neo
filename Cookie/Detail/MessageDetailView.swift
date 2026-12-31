@@ -8,6 +8,7 @@ struct MessageDetailView: View {
     private let mailStore: MailStore
     private let todayStore: TodayStore?
     private let client: any MailNetworking
+    private let onOpenToday: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -17,11 +18,13 @@ struct MessageDetailView: View {
         client: any MailNetworking,
         cache: any MailCaching,
         mailStore: MailStore,
-        todayStore: TodayStore? = nil
+        todayStore: TodayStore? = nil,
+        onOpenToday: (() -> Void)? = nil
     ) {
         self.mailStore = mailStore
         self.todayStore = todayStore
         self.client = client
+        self.onOpenToday = onOpenToday
         _detailStore = State(
             initialValue: MessageDetailStore(
                 email: email,
@@ -32,9 +35,11 @@ struct MessageDetailView: View {
                 },
                 onArchived: { archivedEmail in
                     mailStore.recordArchivedExternally(archivedEmail)
+                    todayStore?.removeLocallyByMessageID(archivedEmail.id)
                 },
                 onSnoozed: { id in
                     mailStore.removeLocally(id: id)
+                    todayStore?.removeLocallyByMessageID(id)
                 }
             )
         )
@@ -333,8 +338,9 @@ struct MessageDetailView: View {
         )
     }
 
+    @ViewBuilder
     private func addedToTodayCard(_ task: TodayAttentionItem) -> some View {
-        HStack(spacing: 12) {
+        let row = HStack(spacing: 12) {
             Image(systemName: "checklist")
                 .font(.body.weight(.medium))
                 .foregroundStyle(CookieColor.switchOn)
@@ -353,19 +359,34 @@ struct MessageDetailView: View {
 
             Spacer()
 
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(CookieColor.secondaryText)
+            if onOpenToday != nil {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CookieColor.secondaryText)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .frame(minHeight: 48)
         .background(
             CookieColor.cream,
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Added to Today. \(task.dueText ?? "")")
-        .accessibilityIdentifier("detail-added-to-today-card")
+
+        if let onOpenToday {
+            Button(action: onOpenToday) {
+                row
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Added to Today. \(task.dueText ?? "")")
+            .accessibilityHint("Switches to the Today tab.")
+            .accessibilityIdentifier("detail-added-to-today-card")
+        } else {
+            row
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Added to Today. \(task.dueText ?? "")")
+                .accessibilityIdentifier("detail-added-to-today-card")
+        }
     }
 
     private func attachmentsCard(_ attachments: [MessageAttachment]) -> some View {

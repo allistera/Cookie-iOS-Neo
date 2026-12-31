@@ -6,29 +6,50 @@ private struct WebSocketTicketResponse: Decodable, Sendable {
 
 /// Content-free WebSocket listener against Cookie's `InboxHub` Durable Object so
 /// read state, archives, and incoming mail stay in step with Cookie Desktop & Web.
-public final class InboxRealtimeClient: @unchecked Sendable {
+/// Actor-isolated to guarantee data-race freedom, with coalescing debounce so
+/// incoming message bursts trigger a single refresh.
+public actor InboxRealtimeClient {
     private let client: any MailNetworking
     private let onInboxChanged: @Sendable () async -> Void
-    private var task: Task<Void, Never>?
+    private let debounceNanoseconds: UInt64
+    private var runTask: Task<Void, Never>?
+    private var notifyTask: Task<Void, Never>?
 
     public init(
         client: any MailNetworking,
+        debounceNanoseconds: UInt64 = 500_000_000,
         onInboxChanged: @escaping @Sendable () async -> Void
     ) {
         self.client = client
+        self.debounceNanoseconds = debounceNanoseconds
         self.onInboxChanged = onInboxChanged
     }
 
     public func start() {
-        guard task == nil else { return }
-        task = Task { [weak self] in
+        guard runTask == nil else { return }
+        runTask = Task { [weak self] in
             await self?.runLoop()
         }
     }
 
     public func stop() {
-        task?.cancel()
-        task = nil
+        runTask?.cancel()
+        runTask = nil
+        notifyTask?.cancel()
+        notifyTask = nil
+    }
+
+    private func scheduleCoalescedRefresh() {
+        notifyTask?.cancel()
+        let delay = debounceNanoseconds
+        let handler = onInboxChanged
+        notifyTask = Task {
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard !Task.isCancelled else { return }
+            await handler()
+        }
     }
 
     private func runLoop() async {
@@ -48,7 +69,7 @@ public final class InboxRealtimeClient: @unchecked Sendable {
 
                 while !Task.isCancelled {
                     _ = try await socket.receive()
-                    await onInboxChanged()
+                    scheduleCoalescedRefresh()
                 }
                 socket.cancel(with: .normalClosure, reason: nil)
             } catch is CancellationError {

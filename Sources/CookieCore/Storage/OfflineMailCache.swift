@@ -14,10 +14,13 @@ public protocol MailCaching: Sendable {
 /// Files are stored inside Application Support with `isExcludedFromBackup = true`
 /// and written atomically with `.completeFileProtection` on iOS so cached email
 /// is hardware-encrypted whenever the device is locked, and wiped on sign-out.
+/// Keeps an actor-isolated in-memory mirror of segment lists to avoid repeated
+/// disk reads during offline search and tab switches.
 public actor OfflineMailCache: MailCaching {
     private let directoryURL: URL
     private let fileManager: FileManager
     private let maxCachedBodies: Int
+    private var memorySegments: [MailSegment: [EmailSummary]] = [:]
 
     public init(directoryURL: URL? = nil, fileManager: FileManager = .default, maxCachedBodies: Int = 100) {
         self.fileManager = fileManager
@@ -32,6 +35,7 @@ public actor OfflineMailCache: MailCaching {
     }
 
     public func saveEmails(_ emails: [EmailSummary], for segment: MailSegment) async {
+        memorySegments[segment] = emails
         do {
             try ensureDirectory()
             let data = try JSONEncoder.cookieAPI().encode(emails)
@@ -42,9 +46,17 @@ public actor OfflineMailCache: MailCaching {
     }
 
     public func loadEmails(for segment: MailSegment) async -> [EmailSummary]? {
+        if let cached = memorySegments[segment] {
+            return cached
+        }
         let url = segmentFileURL(for: segment)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder.cookieAPI().decode([EmailSummary].self, from: data)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder.cookieAPI().decode([EmailSummary].self, from: data)
+        else {
+            return nil
+        }
+        memorySegments[segment] = decoded
+        return decoded
     }
 
     public func saveBody(_ body: MessageBody) async {
@@ -119,6 +131,7 @@ public actor OfflineMailCache: MailCaching {
     }
 
     public func clearAll() async {
+        memorySegments.removeAll()
         try? fileManager.removeItem(at: directoryURL)
     }
 

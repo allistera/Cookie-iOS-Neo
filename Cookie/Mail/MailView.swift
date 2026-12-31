@@ -7,6 +7,7 @@ struct MailView: View {
     let cache: any MailCaching
     let profile: UserProfile
     let onSignOut: () -> Void
+    var onOpenToday: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -79,7 +80,8 @@ struct MailView: View {
                     client: client,
                     cache: cache,
                     mailStore: mailStore,
-                    todayStore: todayStore
+                    todayStore: todayStore,
+                    onOpenToday: onOpenToday
                 )
             }
             .sheet(item: $snoozeTarget) { email in
@@ -137,7 +139,14 @@ struct MailView: View {
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button {
-                            Task { _ = await mailStore.archive(email) }
+                            Task {
+                                if await mailStore.archive(email) {
+                                    todayStore.removeLocallyByMessageID(email.id)
+                                    AccessibilityNotification.Announcement(
+                                        "Email archived. Undo available."
+                                    ).post()
+                                }
+                            }
                         } label: {
                             Label("Archive", systemImage: "archivebox")
                         }

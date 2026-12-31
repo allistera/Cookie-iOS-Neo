@@ -53,6 +53,14 @@ public final class SearchStore {
         await executeSearch(trimmed)
     }
 
+    public func resetForSignOut() {
+        searchTask?.cancel()
+        searchTask = nil
+        query = ""
+        results = []
+        phase = .idle
+    }
+
     private func executeSearch(_ trimmed: String) async {
         phase = .searching
         do {

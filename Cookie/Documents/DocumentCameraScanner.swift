@@ -91,9 +91,8 @@ struct DocumentCameraScanner: UIViewControllerRepresentable {
                 onFailure("Couldn’t create a PDF from the scanned pages.")
                 return
             }
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd-HHmm"
-            let filename = "Scanned-\(formatter.string(from: Date())).pdf"
+            let stamp = CookieDateFormatters.format(Date(), dateFormat: "yyyy-MM-dd-HHmm")
+            let filename = "Scanned-\(stamp).pdf"
             onScannedPDF(data, filename)
         }
     }
