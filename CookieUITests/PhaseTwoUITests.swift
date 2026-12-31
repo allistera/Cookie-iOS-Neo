@@ -11,6 +11,8 @@ final class PhaseTwoUITests: XCTestCase {
         app.launchArguments = ["-UITesting"]
         app.launch()
 
+        app.tabBars.buttons["Mail"].tap()
+
         let timesheetRow = app.buttons["email-row-msg-timesheet"]
         XCTAssertTrue(timesheetRow.waitForExistence(timeout: 5))
         timesheetRow.tap()
@@ -36,6 +38,8 @@ final class PhaseTwoUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-UITesting"]
         app.launch()
+
+        app.tabBars.buttons["Mail"].tap()
 
         let renewalRow = app.buttons["email-row-msg-renewal"]
         XCTAssertTrue(renewalRow.waitForExistence(timeout: 5))

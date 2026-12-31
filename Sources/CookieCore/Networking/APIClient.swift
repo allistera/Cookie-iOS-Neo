@@ -72,6 +72,13 @@ public protocol MailNetworking: Sendable {
         decoder: JSONDecoder
     ) async throws -> Response
 
+    func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
+    ) async throws -> Response
+
     func delete<Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         decoder: JSONDecoder
@@ -95,6 +102,13 @@ public extension MailNetworking {
         body: Body
     ) async throws -> Response {
         try await patch(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
+    }
+
+    func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body
+    ) async throws -> Response {
+        try await put(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
     }
 
     func delete<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
@@ -148,6 +162,15 @@ public struct APIClient: MailNetworking, Sendable {
         decoder: JSONDecoder = .cookieAPI()
     ) async throws -> Response {
         try await request(endpoint, method: "PATCH", body: try encoder.encode(body), decoder: decoder)
+    }
+
+    public func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder = .cookieAPI(),
+        decoder: JSONDecoder = .cookieAPI()
+    ) async throws -> Response {
+        try await request(endpoint, method: "PUT", body: try encoder.encode(body), decoder: decoder)
     }
 
     public func delete<Response: Decodable & Sendable>(

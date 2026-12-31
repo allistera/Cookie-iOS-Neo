@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MailView: View {
     @Bindable var mailStore: MailStore
+    let todayStore: TodayStore
     let client: any MailNetworking
     let cache: any MailCaching
     let profile: UserProfile
@@ -77,7 +78,8 @@ struct MailView: View {
                     email: email,
                     client: client,
                     cache: cache,
-                    mailStore: mailStore
+                    mailStore: mailStore,
+                    todayStore: todayStore
                 )
             }
             .sheet(item: $snoozeTarget) { email in

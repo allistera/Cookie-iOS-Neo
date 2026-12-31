@@ -17,6 +17,7 @@ final class AppEnvironment {
     let cache: OfflineMailCache
     let client: any MailNetworking
     let mailStore: MailStore
+    let todayStore: TodayStore
     let searchStore: SearchStore
     let realtimeClient: InboxRealtimeClient?
 
@@ -24,17 +25,21 @@ final class AppEnvironment {
         session: Session,
         cache: OfflineMailCache,
         client: any MailNetworking,
+        defaults: UserDefaults = .standard,
         enableRealtime: Bool
     ) {
         self.session = session
         self.cache = cache
         self.client = client
         let mailStore = MailStore(client: client, cache: cache)
+        let todayStore = TodayStore(client: client, defaults: defaults)
         self.mailStore = mailStore
+        self.todayStore = todayStore
         self.searchStore = SearchStore(client: client, cache: cache)
         if enableRealtime {
             self.realtimeClient = InboxRealtimeClient(client: client) {
                 await mailStore.handleRealtimeUpdate()
+                await todayStore.refresh()
             }
         } else {
             self.realtimeClient = nil
@@ -56,7 +61,13 @@ final class AppEnvironment {
                 emptyInbox: UITestLaunchConfig.isEmptyInbox,
                 offline: UITestLaunchConfig.isOfflineMode
             )
-            return AppEnvironment(session: session, cache: cache, client: client, enableRealtime: false)
+            return AppEnvironment(
+                session: session,
+                cache: cache,
+                client: client,
+                defaults: defaults,
+                enableRealtime: false
+            )
         }
 
         let cache = OfflineMailCache()

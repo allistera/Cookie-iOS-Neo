@@ -6,6 +6,7 @@ struct MessageDetailView: View {
     @State private var showReplySheet = false
 
     private let mailStore: MailStore
+    private let todayStore: TodayStore?
     private let client: any MailNetworking
 
     @Environment(\.dismiss) private var dismiss
@@ -15,9 +16,11 @@ struct MessageDetailView: View {
         email: EmailSummary,
         client: any MailNetworking,
         cache: any MailCaching,
-        mailStore: MailStore
+        mailStore: MailStore,
+        todayStore: TodayStore? = nil
     ) {
         self.mailStore = mailStore
+        self.todayStore = todayStore
         self.client = client
         _detailStore = State(
             initialValue: MessageDetailStore(
@@ -57,6 +60,10 @@ struct MessageDetailView: View {
                 }
 
                 keyPointsCard
+
+                if let linkedTask = todayStore?.linkedTask(for: detailStore.email.id) {
+                    addedToTodayCard(linkedTask)
+                }
 
                 if let attachments = detailStore.loadedBody?.attachments, !attachments.isEmpty {
                     attachmentsCard(attachments)
@@ -324,6 +331,41 @@ struct MessageDetailView: View {
             CookieColor.cream,
             in: RoundedRectangle(cornerRadius: 20, style: .continuous)
         )
+    }
+
+    private func addedToTodayCard(_ task: TodayAttentionItem) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checklist")
+                .font(.body.weight(.medium))
+                .foregroundStyle(CookieColor.switchOn)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Added to Today")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CookieColor.forest)
+                if let dueText = task.dueText {
+                    Text(dueText)
+                        .font(.subheadline)
+                        .foregroundStyle(CookieColor.secondaryText)
+                }
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(CookieColor.secondaryText)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(
+            CookieColor.cream,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Added to Today. \(task.dueText ?? "")")
+        .accessibilityIdentifier("detail-added-to-today-card")
     }
 
     private func attachmentsCard(_ attachments: [MessageAttachment]) -> some View {

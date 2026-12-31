@@ -17,6 +17,13 @@ Native SwiftUI iPhone app for Cookie, targeting **iOS 27.0** with system-drawn L
 - **Reply ready indicators**: Joins `GET /drafts` with `Mail` rows (`"Reply ready."`) and shows the bottom glass `"Reply ready"` + `"Review"` bar on `MessageDetailView`.
 - **Archive with Undo**: Archiving from swipe or detail presents a bottom glass Undo banner that restores the email in place and unarchives on the server (`PATCH /messages { is_archived: false }`).
 
+### Phase 3 — Today, Inbox Pause & Catch Up
+- **Today tab** (`Today`, `Mail`, and `Search` tabs now visible): Live availability & attention headings (`GET /tasks?date=...`, `GET /calendar-events`), dark forest next-event Hero Card with countdown, live OTP code cards with 1-tap copy, attention checklist synced with desktop/web (`POST /tasks`), and pull-to-refresh + `InboxHub` WebSocket sync.
+- **Inbox Pause**: Top-right pause/resume toolbar button syncing with `GET/PUT /emails/inbox-pause` (with resilient local fallback until the Worker route is deployed).
+- **Catch up (`While you were away`)**: Range switcher `Menu` (`While I was away`, `Last 7 days`, `Last 14 days`), automatic calendar leave window detection, Sage action card, `"Decisions made"`, and `"Meetings changed"` sections.
+- **Notifications on first need**: Permission is requested strictly when the user taps `"Enable notifications"` in Today's menu — never on launch.
+- **Message detail link**: Shows `"Added to Today"` card beneath Key points when a message is linked to a Today item.
+
 ## Running Tests
 
 - **Local core unit tests**:

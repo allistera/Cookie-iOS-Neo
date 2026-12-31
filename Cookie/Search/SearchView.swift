@@ -3,6 +3,7 @@ import SwiftUI
 struct SearchView: View {
     @Bindable var searchStore: SearchStore
     let mailStore: MailStore
+    let todayStore: TodayStore
     let client: any MailNetworking
     let cache: any MailCaching
     let onSelectSegment: (MailSegment) -> Void
@@ -31,7 +32,8 @@ struct SearchView: View {
                         email: email,
                         client: client,
                         cache: cache,
-                        mailStore: mailStore
+                        mailStore: mailStore,
+                        todayStore: todayStore
                     )
                 }
         }
@@ -43,6 +45,21 @@ struct SearchView: View {
         case .idle:
             List {
                 Section("Go to") {
+                    NavigationLink {
+                        CatchUpView(
+                            client: client,
+                            cache: cache,
+                            mailStore: mailStore,
+                            todayStore: todayStore
+                        )
+                    } label: {
+                        Text("Catch up")
+                            .font(.body)
+                            .foregroundStyle(CookieColor.forest)
+                            .frame(minHeight: 44)
+                    }
+                    .listRowBackground(CookieColor.card)
+
                     ForEach(MailSegment.allCases) { segment in
                         Button {
                             onSelectSegment(segment)
@@ -103,7 +120,10 @@ struct SearchView: View {
 
                     List(searchStore.results) { email in
                         NavigationLink(value: email) {
-                            EmailRowView(email: email)
+                            EmailRowView(
+                                email: email,
+                                hasReplyReady: mailStore.hasReplyReady(for: email.id)
+                            )
                         }
                         .listRowBackground(CookieColor.page)
                         .listRowSeparatorTint(CookieColor.hairline)

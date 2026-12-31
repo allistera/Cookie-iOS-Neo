@@ -95,6 +95,19 @@ private actor StubMailNetworking: MailNetworking {
         throw APIError.decoding
     }
 
+    func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        if let failWith { throw failWith }
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        throw APIError.decoding
+    }
+
     func delete<Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         decoder: JSONDecoder

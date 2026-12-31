@@ -6,16 +6,18 @@ final class PhaseOneUITests: XCTestCase {
     }
 
     @MainActor
-    func testPhaseOneTabsMailDetailAndRemoteImageBlocking() throws {
+    func testWorkingTabsMailDetailAndRemoteImageBlocking() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-UITesting"]
         app.launch()
 
-        // Phase 1 shows only the working tabs (Mail + Search).
-        XCTAssertTrue(app.tabBars.buttons["Mail"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.tabBars.buttons["Today"].exists)
+        // Through Phase 3, Today, Mail, and Search work; Plan & Automations stay hidden.
+        XCTAssertTrue(app.tabBars.buttons["Today"].waitForExistence(timeout: 5))
+        let mailTab = app.tabBars.buttons["Mail"]
+        XCTAssertTrue(mailTab.waitForExistence(timeout: 5))
         XCTAssertFalse(app.tabBars.buttons["Plan"].exists)
         XCTAssertFalse(app.tabBars.buttons["Automations"].exists)
+        mailTab.tap()
 
         // Needs you shows the sample email row.
         let timesheetRow = app.buttons["email-row-msg-timesheet"]
@@ -43,6 +45,7 @@ final class PhaseOneUITests: XCTestCase {
         app.launchArguments = ["-UITesting", "-EmptyInbox"]
         app.launch()
 
+        app.tabBars.buttons["Mail"].tap()
         XCTAssertTrue(app.staticTexts["No emails in your inbox."].waitForExistence(timeout: 5))
     }
 
@@ -52,6 +55,7 @@ final class PhaseOneUITests: XCTestCase {
         app.launchArguments = ["-UITesting", "-OfflineMode"]
         app.launch()
 
+        app.tabBars.buttons["Mail"].tap()
         XCTAssertTrue(app.staticTexts["You’re offline"].waitForExistence(timeout: 5))
     }
 

@@ -40,15 +40,57 @@ public enum CookieAPIEndpoints {
     public static let draftsHost = "drafts-api.infinitywave.online"
     public static let sendHost = "send-api.infinitywave.online"
     public static let aiHost = "ai-api.infinitywave.online"
+    public static let tasksHost = "tasks-api.infinitywave.online"
+    public static let calendarHost = "calendar-api.infinitywave.online"
 
     public static let messages = Endpoint(host: messagesHost, path: "/messages")
     public static let wsTicket = Endpoint(host: notificationsHost, path: "/ws-ticket")
     public static let drafts = Endpoint(host: draftsHost, path: "/drafts")
     public static let send = Endpoint(host: sendHost, path: "/send")
     public static let aiCompose = Endpoint(host: aiHost, path: "/compose", timeoutInterval: 30)
+    public static let tasks = Endpoint(host: tasksHost, path: "/tasks")
+    public static let inboxPause = Endpoint(host: emailsHost, path: "/emails/inbox-pause")
 
     public static func draft(id: String) -> Endpoint {
         Endpoint(host: draftsHost, path: "/drafts/\(id)")
+    }
+
+    public static func todayTasks(date: String) -> Endpoint {
+        Endpoint(
+            host: tasksHost,
+            path: "/tasks",
+            queryItems: [URLQueryItem(name: "date", value: date)]
+        )
+    }
+
+    public static func calendarEvents(from: String, to: String, timeZone: String) -> Endpoint {
+        Endpoint(
+            host: calendarHost,
+            path: "/calendar-events",
+            queryItems: [
+                URLQueryItem(name: "from", value: from),
+                URLQueryItem(name: "to", value: to),
+                URLQueryItem(name: "timeZone", value: timeZone),
+            ]
+        )
+    }
+
+    public static func timeline(
+        from: String,
+        to: String,
+        timeZone: String,
+        types: [String] = ["mail_received", "mail_sent", "task_created", "task_completed"]
+    ) -> Endpoint {
+        Endpoint(
+            host: searchHost,
+            path: "/timeline",
+            queryItems: [
+                URLQueryItem(name: "from", value: from),
+                URLQueryItem(name: "to", value: to),
+                URLQueryItem(name: "timeZone", value: timeZone),
+                URLQueryItem(name: "types", value: types.joined(separator: ",")),
+            ]
+        )
     }
 
     public static func emails(

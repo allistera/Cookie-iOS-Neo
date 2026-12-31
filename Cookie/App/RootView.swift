@@ -1,6 +1,7 @@
 import SwiftUI
 
-enum PhaseOneTab: Hashable {
+enum AppTab: Hashable {
+    case today
     case mail
     case search
 }
@@ -9,7 +10,7 @@ struct RootView: View {
     let environment: AppEnvironment
 
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab: PhaseOneTab = .mail
+    @State private var selectedTab: AppTab = .today
 
     var body: some View {
         Group {
@@ -23,25 +24,35 @@ struct RootView: View {
                 SignInView(isSigningIn: true, notice: nil, onSignIn: {})
 
             case .signedIn(let profile):
-                // Phase 1 shows only the tabs that work: Mail and Search.
+                // Phase 3 shows the working tabs: Today, Mail, and Search.
                 TabView(selection: $selectedTab) {
-                    Tab("Mail", systemImage: "envelope", value: PhaseOneTab.mail) {
-                        MailView(
+                    Tab("Today", systemImage: "checklist", value: AppTab.today) {
+                        TodayView(
+                            todayStore: environment.todayStore,
                             mailStore: environment.mailStore,
                             client: environment.client,
                             cache: environment.cache,
                             profile: profile,
-                            onSignOut: {
-                                environment.realtimeClient?.stop()
-                                Task { await environment.session.signOut() }
-                            }
+                            onSignOut: handleSignOut
                         )
                     }
 
-                    Tab(value: PhaseOneTab.search, role: .search) {
+                    Tab("Mail", systemImage: "envelope", value: AppTab.mail) {
+                        MailView(
+                            mailStore: environment.mailStore,
+                            todayStore: environment.todayStore,
+                            client: environment.client,
+                            cache: environment.cache,
+                            profile: profile,
+                            onSignOut: handleSignOut
+                        )
+                    }
+
+                    Tab(value: AppTab.search, role: .search) {
                         SearchView(
                             searchStore: environment.searchStore,
                             mailStore: environment.mailStore,
+                            todayStore: environment.todayStore,
                             client: environment.client,
                             cache: environment.cache,
                             onSelectSegment: { segment in
@@ -59,7 +70,10 @@ struct RootView: View {
                     switch newPhase {
                     case .active:
                         environment.realtimeClient?.start()
-                        Task { await environment.mailStore.refresh() }
+                        Task {
+                            await environment.todayStore.refresh()
+                            await environment.mailStore.refresh()
+                        }
                     case .background:
                         environment.realtimeClient?.stop()
                     default:
@@ -68,5 +82,11 @@ struct RootView: View {
                 }
             }
         }
+    }
+
+    private func handleSignOut() {
+        environment.realtimeClient?.stop()
+        environment.todayStore.clearLocalPauseOnSignOut()
+        Task { await environment.session.signOut() }
     }
 }

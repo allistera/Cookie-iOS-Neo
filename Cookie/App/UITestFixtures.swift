@@ -54,11 +54,27 @@ actor UITestMailClient: MailNetworking {
     private var archived: [String: EmailSummary] = [:]
     private var bodies: [String: MessageBody]
     private var drafts: [String: DraftDetail]
+    private var todayTasks: [TodayTask]
+    private var events: [CalendarEvent]
+    private var timelineItems: [TimelineItem]
+    private var pausedAt: Date?
 
     init(emptyInbox: Bool, offline: Bool) {
         self.isOffline = offline
         let now = Date()
+        let cal = Calendar.current
         let day: TimeInterval = 86_400
+        let todayISO = CalendarDayFormat.isoDate(now, calendar: cal)
+        let inTwoDaysISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 2, to: now) ?? now, calendar: cal)
+        let inTwentyDaysISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 20, to: now) ?? now, calendar: cal)
+        let leaveStartISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: -7, to: now) ?? now, calendar: cal)
+        let leaveEndISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: -1, to: now) ?? now, calendar: cal)
+
+        let nextStartDate = cal.date(byAdding: .hour, value: 2, to: now) ?? now
+        let nextTimeFormatter = DateFormatter()
+        nextTimeFormatter.dateFormat = "HH:mm"
+        nextTimeFormatter.calendar = cal
+        let nextStartString = nextTimeFormatter.string(from: nextStartDate)
 
         let timesheet = EmailSummary(
             id: "msg-timesheet",
@@ -147,6 +163,9 @@ actor UITestMailClient: MailNetworking {
 
         if emptyInbox {
             self.drafts = [:]
+            self.todayTasks = []
+            self.events = []
+            self.timelineItems = []
         } else {
             self.drafts = [
                 "draft-timesheet": DraftDetail(
@@ -158,6 +177,72 @@ actor UITestMailClient: MailNetworking {
                     updatedAt: ISO8601Date.format(now),
                     isAiGenerated: true
                 )
+            ]
+            self.todayTasks = [
+                TodayTask(
+                    id: "task-timesheet",
+                    source: "email",
+                    content: "Submit your December timesheet",
+                    description: "Only 3 billable days are logged.",
+                    dueDate: inTwoDaysISO,
+                    messageId: "msg-timesheet"
+                ),
+                TodayTask(
+                    id: "task-renewal",
+                    source: "email",
+                    content: "Renew allisterantosik.com",
+                    description: "The automatic renewal didn't go through.",
+                    dueDate: inTwentyDaysISO,
+                    messageId: "msg-renewal"
+                ),
+            ]
+            self.events = [
+                CalendarEvent(
+                    id: "evt-elsie",
+                    title: "Pick up Elsie",
+                    date: todayISO,
+                    start: nextStartString,
+                    duration: 45,
+                    allDay: false
+                ),
+                CalendarEvent(
+                    id: "evt-leave-start",
+                    title: "Annual leave",
+                    date: leaveStartISO,
+                    allDay: true
+                ),
+                CalendarEvent(
+                    id: "evt-leave-end",
+                    title: "Annual leave",
+                    date: leaveEndISO,
+                    allDay: true
+                ),
+            ]
+            self.timelineItems = [
+                TimelineItem(
+                    id: "tl-decision-1",
+                    kind: "mail_received",
+                    at: now.addingTimeInterval(-day),
+                    title: "The change freeze will end on 5 January",
+                    person: TimelinePerson(name: "Platform team", address: "platform@company.example"),
+                    ref: "msg-timesheet"
+                ),
+                TimelineItem(
+                    id: "tl-decision-2",
+                    kind: "mail_received",
+                    at: now.addingTimeInterval(-4 * day),
+                    title: "The garden room will have timber cladding",
+                    person: TimelinePerson(name: "Architect", address: "architect@studio.example"),
+                    ref: "msg-renewal"
+                ),
+                TimelineItem(
+                    id: "tl-meeting-1",
+                    kind: "mail_received",
+                    at: now.addingTimeInterval(-2 * day),
+                    title: "Weekly platform review is cancelled",
+                    person: TimelinePerson(name: "Platform team", address: "platform@company.example"),
+                    ref: "msg-timesheet"
+                ),
             ]
         }
     }
@@ -213,6 +298,31 @@ actor UITestMailClient: MailNetworking {
             return try decoder.decode(Response.self, from: data)
         }
 
+        if endpoint.path == "/tasks" {
+            let data = try snakeEncoder.encode(TodayPayload(tasks: todayTasks, live: TodayLiveSignals()))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/calendar-events" {
+            let from = endpoint.queryItems.first(where: { $0.name == "from" })?.value ?? ""
+            let to = endpoint.queryItems.first(where: { $0.name == "to" })?.value ?? ""
+            let matching = events.filter { event in
+                (from.isEmpty || event.date >= from) && (to.isEmpty || event.date <= to)
+            }
+            let data = try camelEncoder.encode(CalendarEventsResponse(events: matching))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/timeline" {
+            let data = try snakeEncoder.encode(TimelineResponse(items: timelineItems))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/emails/inbox-pause" {
+            let data = try snakeEncoder.encode(InboxPauseResponse(pausedAt: pausedAt))
+            return try decoder.decode(Response.self, from: data)
+        }
+
         if endpoint.path == "/search" {
             let query = (endpoint.queryItems.first(where: { $0.name == "q" })?.value ?? "").lowercased()
             let all = needsYou + feed + paperTrail
@@ -238,6 +348,13 @@ actor UITestMailClient: MailNetworking {
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
         let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path == "/tasks", let req = body as? CompleteTaskRequest {
+            todayTasks.removeAll { $0.id == req.id }
+            if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+                return empty
+            }
+        }
 
         if endpoint.path == "/send" {
             let data = try camelEncoder.encode(SendEmailResponse(id: "sent-1", messageId: "sent-msg-1"))
@@ -332,6 +449,24 @@ actor UITestMailClient: MailNetworking {
                     paperTrail[index].isUnread = unread
                 }
             }
+        }
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        throw APIError.decoding
+    }
+
+    func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        if isOffline { throw APIError.offline }
+        if endpoint.path == "/emails/inbox-pause", let req = body as? InboxPauseUpdateRequest {
+            pausedAt = req.pausedAt.flatMap { ISO8601Date.parse($0) }
+            let data = try JSONEncoder.cookieAPI().encode(InboxPauseResponse(pausedAt: pausedAt))
+            return try decoder.decode(Response.self, from: data)
         }
         if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
             return empty
