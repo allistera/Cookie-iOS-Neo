@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+Cookie.xcodeproj/
+TestResults*.xcresult/
+DerivedData/
+.DS_Store
+*.xcuserdatad

@@ -1,0 +1,232 @@
+import Foundation
+
+enum UITestLaunchConfig {
+    static var isEnabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("-UITesting")
+    }
+
+    static var isEmptyInbox: Bool {
+        ProcessInfo.processInfo.arguments.contains("-EmptyInbox")
+    }
+
+    static var isOfflineMode: Bool {
+        ProcessInfo.processInfo.arguments.contains("-OfflineMode")
+    }
+
+    static var startsSignedOut: Bool {
+        ProcessInfo.processInfo.arguments.contains("-SignedOut")
+    }
+}
+
+@MainActor
+final class UITestCredentialsSource: CredentialsSource {
+    var hasStoredCredentials: Bool
+
+    init(signedIn: Bool) {
+        self.hasStoredCredentials = signedIn
+    }
+
+    func storedProfile() -> UserProfile? {
+        hasStoredCredentials ? UserProfile(name: "Allister Antosik", email: "allister@cookie.example") : nil
+    }
+
+    func signIn() async throws {
+        hasStoredCredentials = true
+    }
+
+    func accessToken() async throws -> String { "ui-test-token" }
+    func renewedAccessToken() async throws -> String { "ui-test-token" }
+    func clear() throws { hasStoredCredentials = false }
+    func endWebSession() async {}
+}
+
+private struct UITestSearchWire: Encodable {
+    let query: String
+    let results: [EmailSummary]
+    let estimatedTotalHits: Int
+}
+
+actor UITestMailClient: MailNetworking {
+    private let isOffline: Bool
+    private var needsYou: [EmailSummary]
+    private var feed: [EmailSummary]
+    private var paperTrail: [EmailSummary]
+    private var bodies: [String: MessageBody]
+
+    init(emptyInbox: Bool, offline: Bool) {
+        self.isOffline = offline
+        let now = Date()
+        let day: TimeInterval = 86_400
+
+        let timesheet = EmailSummary(
+            id: "msg-timesheet",
+            fromName: "Abhishek Goenka",
+            fromAddress: "abhishek@company.example",
+            subject: "December timesheet approval",
+            snippet: "Submit by 31 December to avoid delayed pay.",
+            aiPreview: "Submit by 31 December to avoid delayed pay.",
+            sentAt: now.addingTimeInterval(-5 * day),
+            isUnread: true
+        )
+        let renewal = EmailSummary(
+            id: "msg-renewal",
+            fromName: "Namecheap Renewals",
+            fromAddress: "renewals@namecheap.example",
+            subject: "allisterantosik.com expires in 30 days",
+            snippet: "The auto-renewal couldn't be processed. Renew by 20 January.",
+            aiPreview: "The auto-renewal couldn't be processed. Renew by 20 January.",
+            sentAt: now.addingTimeInterval(-8 * day),
+            isUnread: true
+        )
+        let newsletter = EmailSummary(
+            id: "msg-feed-1",
+            fromName: "Swift Weekly",
+            fromAddress: "digest@swiftweekly.example",
+            subject: "Concurrency improvements in Swift 6",
+            snippet: "Highlights from this week's evolution proposals and benchmarks.",
+            aiPreview: "Highlights from this week's evolution proposals and benchmarks.",
+            sentAt: now.addingTimeInterval(-3600),
+            isUnread: false,
+            labels: [EmailLabel(name: "Newsletters")]
+        )
+        let receipt = EmailSummary(
+            id: "msg-paper-1",
+            fromName: "Railcard Receipts",
+            fromAddress: "receipts@rail.example",
+            subject: "Your booking confirmation for 29 December",
+            snippet: "Total paid £34.50. Reference UK-88412.",
+            aiPreview: "Total paid £34.50. Reference UK-88412.",
+            sentAt: now.addingTimeInterval(-2 * day),
+            isUnread: false,
+            labels: [EmailLabel(name: "Paper Trail")]
+        )
+
+        self.needsYou = emptyInbox ? [] : [timesheet, renewal]
+        self.feed = emptyInbox ? [] : [newsletter]
+        self.paperTrail = emptyInbox ? [] : [receipt]
+
+        self.bodies = [
+            "msg-timesheet": MessageBody(
+                id: "msg-timesheet",
+                subject: "December timesheet approval",
+                bodyHtml: """
+                    <p>Hi Allister,</p>
+                    <p>Only 3 billable days are logged, and approval is pending. The IntelStack portal shows no submission.</p>
+                    <p>Please submit by 31 December and resolve approval by 6 January to avoid delayed pay.</p>
+                    <img src="https://tracker.example/track/open?id=1" width="1" height="1" />
+                    <img src="https://cdn.company.example/logo.png" alt="Company logo" width="160" height="40" />
+                    <script>document.body.innerHTML = 'PWNED';</script>
+                    """,
+                bodyText: "Hi Allister, Only 3 billable days are logged, and approval is pending. Submit by 31 December.",
+                threadSummary: "Only 3 billable days are logged, and approval is pending.\nThe IntelStack portal shows no submission.\nSubmit by 31 December and resolve approval by 6 January to avoid delayed pay."
+            ),
+            "msg-renewal": MessageBody(
+                id: "msg-renewal",
+                subject: "allisterantosik.com expires in 30 days",
+                bodyHtml: "<p>Your domain <strong>allisterantosik.com</strong> expires on 20 January.</p><p>Update your payment method to renew.</p>",
+                bodyText: "Your domain allisterantosik.com expires on 20 January. Update your payment method to renew.",
+                threadSummary: "Auto-renewal failed for allisterantosik.com.\nRenew by 20 January to avoid interruption."
+            ),
+            "msg-feed-1": MessageBody(
+                id: "msg-feed-1",
+                subject: "Concurrency improvements in Swift 6",
+                bodyHtml: "<p>This week we look at isolation regions and Sendable inference.</p>",
+                bodyText: "This week we look at isolation regions and Sendable inference.",
+                threadSummary: "Summary of Swift 6 concurrency proposals."
+            ),
+            "msg-paper-1": MessageBody(
+                id: "msg-paper-1",
+                subject: "Your booking confirmation for 29 December",
+                bodyHtml: "<p>Booking reference UK-88412. Total paid £34.50.</p>",
+                bodyText: "Booking reference UK-88412. Total paid £34.50.",
+                threadSummary: "Confirmed rail booking for 29 December, total £34.50."
+            ),
+        ]
+    }
+
+    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+        if isOffline {
+            throw APIError.offline
+        }
+        let encoder = JSONEncoder.cookieAPI()
+        let decoder = JSONDecoder.cookieAPI()
+
+        if endpoint.path == "/emails" {
+            let folder = endpoint.queryItems.first(where: { $0.name == "folder" })?.value
+            let label = endpoint.queryItems.first(where: { $0.name == "label" })?.value
+            let rows: [EmailSummary] = switch (folder, label) {
+            case ("label", "Newsletters"): feed
+            case ("label", "Paper Trail"): paperTrail
+            default: needsYou
+            }
+            let data = try encoder.encode(EmailsPageResponse(emails: rows, nextCursor: nil))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/messages",
+           let id = endpoint.queryItems.first(where: { $0.name == "id" })?.value,
+           let body = bodies[id]
+        {
+            let data = try encoder.encode(body)
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/search" {
+            let query = (endpoint.queryItems.first(where: { $0.name == "q" })?.value ?? "").lowercased()
+            let all = needsYou + feed + paperTrail
+            let matches = all.filter { email in
+                email.senderName.lowercased().contains(query)
+                    || email.displaySubject.lowercased().contains(query)
+                    || email.previewText.lowercased().contains(query)
+            }
+            let data = try encoder.encode(
+                UITestSearchWire(query: query, results: matches, estimatedTotalHits: matches.count)
+            )
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        throw APIError.server(status: 404)
+    }
+
+    func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder
+    ) async throws -> Response {
+        if isOffline { throw APIError.offline }
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        throw APIError.server(status: 404)
+    }
+
+    func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder
+    ) async throws -> Response {
+        if isOffline { throw APIError.offline }
+        if let patch = body as? MessagePatchRequest {
+            if patch.isArchived == true || patch.scheduledFor != nil {
+                needsYou.removeAll { $0.id == patch.id }
+                feed.removeAll { $0.id == patch.id }
+                paperTrail.removeAll { $0.id == patch.id }
+            }
+            if let unread = patch.isUnread {
+                for index in needsYou.indices where needsYou[index].id == patch.id {
+                    needsYou[index].isUnread = unread
+                }
+                for index in feed.indices where feed[index].id == patch.id {
+                    feed[index].isUnread = unread
+                }
+                for index in paperTrail.indices where paperTrail[index].id == patch.id {
+                    paperTrail[index].isUnread = unread
+                }
+            }
+        }
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        throw APIError.decoding
+    }
+}

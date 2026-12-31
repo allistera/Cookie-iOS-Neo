@@ -1,0 +1,70 @@
+import SwiftUI
+
+@main
+struct CookieApp: App {
+    @State private var environment = AppEnvironment.live()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView(environment: environment)
+        }
+    }
+}
+
+@MainActor
+final class AppEnvironment {
+    let session: Session
+    let cache: OfflineMailCache
+    let client: any MailNetworking
+    let mailStore: MailStore
+    let searchStore: SearchStore
+    let realtimeClient: InboxRealtimeClient?
+
+    init(
+        session: Session,
+        cache: OfflineMailCache,
+        client: any MailNetworking,
+        enableRealtime: Bool
+    ) {
+        self.session = session
+        self.cache = cache
+        self.client = client
+        let mailStore = MailStore(client: client, cache: cache)
+        self.mailStore = mailStore
+        self.searchStore = SearchStore(client: client, cache: cache)
+        if enableRealtime {
+            self.realtimeClient = InboxRealtimeClient(client: client) {
+                await mailStore.handleRealtimeUpdate()
+            }
+        } else {
+            self.realtimeClient = nil
+        }
+    }
+
+    static func live() -> AppEnvironment {
+        if UITestLaunchConfig.isEnabled {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("CookieUITests-\(UUID().uuidString)", isDirectory: true)
+            let cache = OfflineMailCache(directoryURL: tempDir)
+            let defaults = UserDefaults(suiteName: "com.cookie.ios.uitests") ?? .standard
+            defaults.removePersistentDomain(forName: "com.cookie.ios.uitests")
+            let source = UITestCredentialsSource(signedIn: !UITestLaunchConfig.startsSignedOut)
+            let session = Session(source: source, defaults: defaults) {
+                await cache.clearAll()
+            }
+            let client = UITestMailClient(
+                emptyInbox: UITestLaunchConfig.isEmptyInbox,
+                offline: UITestLaunchConfig.isOfflineMode
+            )
+            return AppEnvironment(session: session, cache: cache, client: client, enableRealtime: false)
+        }
+
+        let cache = OfflineMailCache()
+        let source = Auth0CredentialsSource()
+        let session = Session(source: source) {
+            await cache.clearAll()
+        }
+        let client = APIClient(tokens: session.tokenProvider)
+        return AppEnvironment(session: session, cache: cache, client: client, enableRealtime: true)
+    }
+}

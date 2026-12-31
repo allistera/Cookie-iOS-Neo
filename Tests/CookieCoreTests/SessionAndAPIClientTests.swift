@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+#if COOKIE_APP_TESTS
+@testable import Cookie
+#else
+@testable import CookieCore
+#endif
+
+@MainActor
+private final class MockCredentialsSource: CredentialsSource {
+    var hasStoredCredentials = false
+    var profile: UserProfile? = UserProfile(name: "Allister", email: "allister@cookie.example")
+    var token = "token-1"
+    var renewedToken = "token-2"
+    var clearCount = 0
+
+    func storedProfile() -> UserProfile? { profile }
+    func signIn() async throws { hasStoredCredentials = true }
+    func accessToken() async throws -> String { token }
+    func renewedAccessToken() async throws -> String { renewedToken }
+    func clear() throws {
+        clearCount += 1
+        hasStoredCredentials = false
+    }
+    func endWebSession() async {}
+}
+
+private actor CountingCallBox {
+    var calls = 0
+    var authHeaders: [String?] = []
+
+    func record(header: String?) -> Int {
+        calls += 1
+        authHeaders.append(header)
+        return calls
+    }
+}
+
+@Suite("Session and API Client")
+struct SessionAndAPIClientTests {
+    @Test("401 renews token once and retries successfully")
+    func renewsOnceOn401() async throws {
+        let box = CountingCallBox()
+        let tokens = TokenProvider(
+            current: { "stale-token" },
+            renewed: { "fresh-token" },
+            invalidate: {}
+        )
+        let client = APIClient(tokens: tokens) { request in
+            let attempt = await box.record(header: request.value(forHTTPHeaderField: "Authorization"))
+            let status = attempt == 1 ? 401 : 200
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: status,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            let payload = Data(#"{"emails":[],"next_cursor":null}"#.utf8)
+            return (payload, response)
+        }
+
+        let page: EmailsPageResponse = try await client.get(CookieAPIEndpoints.emails(segment: .needsYou))
+        #expect(page.emails.isEmpty)
+        let headers = await box.authHeaders
+        #expect(headers == ["Bearer stale-token", "Bearer fresh-token"])
+    }
+
+    @Test("Offline URLError maps to APIError.offline")
+    func mapsOfflineError() async {
+        let tokens = TokenProvider(current: { "tok" }, renewed: { "tok" }, invalidate: {})
+        let client = APIClient(tokens: tokens) { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+
+        await #expect(throws: APIError.offline) {
+            let _: EmailsPageResponse = try await client.get(CookieAPIEndpoints.emails(segment: .needsYou))
+        }
+    }
+
+    @Test("Signing out clears credentials and wipes protected offline mail cache")
+    @MainActor
+    func signOutClearsOfflineCache() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CookieCacheTest-\(UUID().uuidString)", isDirectory: true)
+        let cache = OfflineMailCache(directoryURL: tempDir)
+        let sample = EmailSummary(
+            id: "msg-1",
+            fromName: "Alice",
+            fromAddress: "alice@example.com",
+            subject: "Private",
+            snippet: "Secret body",
+            sentAt: Date(),
+            isUnread: true
+        )
+        await cache.saveEmails([sample], for: .needsYou)
+        #expect(await cache.loadEmails(for: .needsYou)?.count == 1)
+
+        let source = MockCredentialsSource()
+        source.hasStoredCredentials = true
+        let suiteName = "com.cookie.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let session = Session(source: source, defaults: defaults) {
+            await cache.clearAll()
+        }
+
+        #expect(session.state == .signedIn(UserProfile(name: "Allister", email: "allister@cookie.example")))
+        await session.signOut()
+
+        #expect(session.state == .signedOut(notice: nil))
+        #expect(source.clearCount == 1)
+        #expect(await cache.loadEmails(for: .needsYou) == nil)
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+}

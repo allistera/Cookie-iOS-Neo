@@ -1,0 +1,217 @@
+import Foundation
+
+public enum APIError: Error, Equatable, Sendable {
+    case invalidRequest
+    case unauthorised
+    case offline
+    case transport
+    case server(status: Int)
+    case decoding
+
+    public var isOffline: Bool {
+        self == .offline
+    }
+
+    public var userMessage: String {
+        switch self {
+        case .offline:
+            "You appear to be offline."
+        case .unauthorised:
+            "Your session expired. Sign in again to continue."
+        case .server(let status) where status >= 500:
+            "Cookie is temporarily unavailable. Try again shortly."
+        case .server:
+            "Cookie couldn’t complete that request."
+        case .transport, .decoding, .invalidRequest:
+            "Couldn’t connect to Cookie. Try again."
+        }
+    }
+}
+
+public struct EmptyResponse: Decodable, Equatable, Sendable {
+    public init() {}
+}
+
+public struct TokenProvider: Sendable {
+    public let current: @Sendable () async throws -> String
+    public let renewed: @Sendable () async throws -> String
+    public let generation: @Sendable () async -> UInt64
+    public let invalidateIfCurrent: @Sendable (UInt64) async -> Void
+
+    public init(
+        current: @escaping @Sendable () async throws -> String,
+        renewed: @escaping @Sendable () async throws -> String,
+        invalidate: @escaping @Sendable () async -> Void,
+        generation: @escaping @Sendable () async -> UInt64 = { 0 },
+        invalidateIfCurrent: (@Sendable (UInt64) async -> Void)? = nil
+    ) {
+        self.current = current
+        self.renewed = renewed
+        self.generation = generation
+        self.invalidateIfCurrent = invalidateIfCurrent ?? { _ in await invalidate() }
+    }
+}
+
+public protocol MailNetworking: Sendable {
+    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response
+    func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder
+    ) async throws -> Response
+    func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder
+    ) async throws -> Response
+}
+
+public extension MailNetworking {
+    func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body
+    ) async throws -> Response {
+        try await post(endpoint, body: body, encoder: .cookieAPI())
+    }
+
+    func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body
+    ) async throws -> Response {
+        try await patch(endpoint, body: body, encoder: .cookieAPI())
+    }
+}
+
+public struct APIClient: MailNetworking, Sendable {
+    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    /// Ephemeral session with URLCache disabled so mail never lands in
+    /// unprotected HTTP caches or outlives sign-out.
+    public static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }()
+
+    private let tokens: TokenProvider
+    private let transport: Transport
+
+    public init(
+        tokens: TokenProvider,
+        transport: @escaping Transport = { try await APIClient.session.data(for: $0) }
+    ) {
+        self.tokens = tokens
+        self.transport = transport
+    }
+
+    public func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+        try await request(endpoint, method: "GET", body: nil)
+    }
+
+    public func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder = .cookieAPI()
+    ) async throws -> Response {
+        try await request(endpoint, method: "POST", body: try encoder.encode(body))
+    }
+
+    public func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        body: Body,
+        encoder: JSONEncoder = .cookieAPI()
+    ) async throws -> Response {
+        try await request(endpoint, method: "PATCH", body: try encoder.encode(body))
+    }
+
+    private func request<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        method: String,
+        body: Data?
+    ) async throws -> Response {
+        guard endpoint.url != nil else { throw APIError.invalidRequest }
+
+        let requestGeneration = await tokens.generation()
+        let currentToken = try await tokens.current()
+        try await ensureCurrentGeneration(requestGeneration)
+
+        var (data, status) = try await send(endpoint, method: method, body: body, token: currentToken)
+        try await ensureCurrentGeneration(requestGeneration)
+
+        if status == 401 {
+            let renewedToken = try await tokens.renewed()
+            try await ensureCurrentGeneration(requestGeneration)
+            (data, status) = try await send(endpoint, method: method, body: body, token: renewedToken)
+            try await ensureCurrentGeneration(requestGeneration)
+            if status == 401 {
+                await tokens.invalidateIfCurrent(requestGeneration)
+                throw APIError.unauthorised
+            }
+        }
+
+        guard (200..<300).contains(status) else {
+            throw APIError.server(status: status)
+        }
+
+        if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
+            return empty
+        }
+        do {
+            return try JSONDecoder.cookieAPI().decode(Response.self, from: data)
+        } catch {
+            throw APIError.decoding
+        }
+    }
+
+    private func send(
+        _ endpoint: Endpoint,
+        method: String,
+        body: Data?,
+        token: String
+    ) async throws -> (Data, Int) {
+        guard let url = endpoint.url else { throw APIError.invalidRequest }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        request.timeoutInterval = endpoint.timeoutInterval
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if body != nil {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        do {
+            let (data, response) = try await transport(request)
+            guard let http = response as? HTTPURLResponse else { throw APIError.transport }
+            return (data, http.statusCode)
+        } catch let error as APIError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            if Self.isOfflineError(error) { throw APIError.offline }
+            throw APIError.transport
+        } catch {
+            throw APIError.transport
+        }
+    }
+
+    private static func isOfflineError(_ error: URLError) -> Bool {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed,
+            .internationalRoamingOff, .cannotFindHost, .cannotConnectToHost, .timedOut:
+            true
+        default:
+            false
+        }
+    }
+
+    private func ensureCurrentGeneration(_ expected: UInt64) async throws {
+        try Task.checkCancellation()
+        guard await tokens.generation() == expected else {
+            throw APIError.unauthorised
+        }
+    }
+}
