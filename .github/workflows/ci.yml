@@ -18,7 +18,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select Xcode
         run: |
           source scripts/toolchain.env
@@ -31,7 +31,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up toolchain
         run: scripts/ci/setup.sh
       - name: Generate Xcode project
@@ -53,14 +53,14 @@ jobs:
       matrix:
         size: [smallest, largest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up toolchain
         run: scripts/ci/setup.sh
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Prepare ${{ matrix.size }} iOS 27 simulator
         id: sim
-        run: scripts/ci/prepare-simulator.sh "${{ matrix.size }}" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/prepare-simulator.sh "${{ matrix.size }}"
       - name: Run unit and UI tests on ${{ steps.sim.outputs.name }}
         run: |
           xcodebuild test \
@@ -71,7 +71,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
       - name: Upload test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-${{ matrix.size }}
           path: TestResults-${{ matrix.size }}.xcresult
