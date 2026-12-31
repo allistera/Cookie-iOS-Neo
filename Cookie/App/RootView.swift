@@ -88,6 +88,12 @@ struct RootView: View {
                 .task {
                     await environment.realtimeClient?.start()
                 }
+                .onChange(of: environment.session.state) { _, newState in
+                    if case .signedOut = newState {
+                        environment.resetAllStoresForSignOut()
+                        Task { await environment.realtimeClient?.stop() }
+                    }
+                }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:

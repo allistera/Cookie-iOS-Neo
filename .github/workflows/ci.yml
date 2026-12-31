@@ -13,56 +13,63 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build & Core Unit Tests
+  build-and-test:
+    name: Build & Test (Smallest + Largest iPhone)
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Set up toolchain
         run: scripts/ci/setup.sh
+
       - name: Run CookieCore unit tests (SwiftPM)
         run: swift test
+
       - name: Generate Xcode project
         run: xcodegen generate
-      - name: Build iOS 27 app for Simulator
+
+      - name: Build app and test bundles for iOS 27 Simulator
         run: |
-          xcodebuild build \
+          xcodebuild build-for-testing \
             -project Cookie.xcodeproj \
             -scheme Cookie \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO
 
-  test:
-    name: Test (${{ matrix.size }} iPhone)
-    needs: build
-    runs-on: xcode-27
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        size: [smallest, largest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up toolchain
-        run: scripts/ci/setup.sh
-      - name: Generate Xcode project
-        run: xcodegen generate
-      - name: Prepare ${{ matrix.size }} iOS 27 simulator
-        id: sim
-        run: scripts/ci/prepare-simulator.sh "${{ matrix.size }}"
-      - name: Run unit and UI tests on ${{ steps.sim.outputs.name }}
+      - name: Prepare smallest iOS 27 iPhone simulator
+        id: sim-smallest
+        run: scripts/ci/prepare-simulator.sh smallest
+
+      - name: Run unit and UI tests on ${{ steps.sim-smallest.outputs.name }}
         run: |
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project Cookie.xcodeproj \
             -scheme Cookie \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -resultBundlePath "TestResults-${{ matrix.size }}.xcresult" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim-smallest.outputs.udid }}" \
+            -resultBundlePath TestResults-smallest.xcresult \
             CODE_SIGNING_ALLOWED=NO
-      - name: Upload test results
+
+      - name: Shutdown smallest simulator before booting largest
+        if: always()
+        run: xcrun simctl shutdown "${{ steps.sim-smallest.outputs.udid }}" || true
+
+      - name: Prepare largest iOS 27 iPhone simulator
+        id: sim-largest
+        run: scripts/ci/prepare-simulator.sh largest
+
+      - name: Run unit and UI tests on ${{ steps.sim-largest.outputs.name }}
+        run: |
+          xcodebuild test-without-building \
+            -project Cookie.xcodeproj \
+            -scheme Cookie \
+            -destination "platform=iOS Simulator,id=${{ steps.sim-largest.outputs.udid }}" \
+            -resultBundlePath TestResults-largest.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload test results on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-results-${{ matrix.size }}
-          path: TestResults-${{ matrix.size }}.xcresult
+          name: test-results
+          path: TestResults-*.xcresult
