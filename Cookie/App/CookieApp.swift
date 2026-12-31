@@ -19,6 +19,8 @@ final class AppEnvironment {
     let mailStore: MailStore
     let todayStore: TodayStore
     let planStore: PlanStore
+    let automationsStore: AutomationsStore
+    let documentsStore: DocumentsStore
     let searchStore: SearchStore
     let realtimeClient: InboxRealtimeClient?
 
@@ -38,6 +40,8 @@ final class AppEnvironment {
         self.mailStore = mailStore
         self.todayStore = todayStore
         self.planStore = planStore
+        self.automationsStore = AutomationsStore(client: client)
+        self.documentsStore = DocumentsStore(client: client)
         self.searchStore = SearchStore(client: client, cache: cache)
         if enableRealtime {
             self.realtimeClient = InboxRealtimeClient(client: client) {

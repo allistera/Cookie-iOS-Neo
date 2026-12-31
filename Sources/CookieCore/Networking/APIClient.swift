@@ -83,6 +83,15 @@ public protocol MailNetworking: Sendable {
         _ endpoint: Endpoint,
         decoder: JSONDecoder
     ) async throws -> Response
+
+    func uploadMultipart<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        fileData: Data,
+        filename: String,
+        mimeType: String,
+        extraFields: [String: String],
+        decoder: JSONDecoder
+    ) async throws -> Response
 }
 
 public extension MailNetworking {
@@ -113,6 +122,23 @@ public extension MailNetworking {
 
     func delete<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
         try await delete(endpoint, decoder: .cookieAPI())
+    }
+
+    func uploadMultipart<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        fileData: Data,
+        filename: String,
+        mimeType: String,
+        extraFields: [String: String] = [:]
+    ) async throws -> Response {
+        try await uploadMultipart(
+            endpoint,
+            fileData: fileData,
+            filename: filename,
+            mimeType: mimeType,
+            extraFields: extraFields,
+            decoder: .cookieAPI()
+        )
     }
 }
 
@@ -177,13 +203,47 @@ public struct APIClient: MailNetworking, Sendable {
         _ endpoint: Endpoint,
         decoder: JSONDecoder = .cookieAPI()
     ) async throws -> Response {
-        try await request(endpoint, method: "DELETE", body: nil, decoder: decoder)
+        try await request(endpoint, method: "DELETE", body: nil, contentType: nil, decoder: decoder)
+    }
+
+    public func uploadMultipart<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        fileData: Data,
+        filename: String,
+        mimeType: String,
+        extraFields: [String: String] = [:],
+        decoder: JSONDecoder = .cookieAPI()
+    ) async throws -> Response {
+        let boundary = "CookieBoundary-\(UUID().uuidString)"
+        let safeFilename = filename.replacingOccurrences(of: "\"", with: "")
+        var body = Data()
+
+        for (key, value) in extraFields.sorted(by: { $0.key < $1.key }) {
+            body.append(Data("--\(boundary)\r\n".utf8))
+            body.append(Data("Content-Disposition: form-data; name=\"\(key)\"\r\n\r\n".utf8))
+            body.append(Data("\(value)\r\n".utf8))
+        }
+
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"\r\n".utf8))
+        body.append(Data("Content-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(fileData)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        return try await request(
+            endpoint,
+            method: "POST",
+            body: body,
+            contentType: "multipart/form-data; boundary=\(boundary)",
+            decoder: decoder
+        )
     }
 
     private func request<Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         method: String,
         body: Data?,
+        contentType: String? = "application/json",
         decoder: JSONDecoder
     ) async throws -> Response {
         guard endpoint.url != nil else { throw APIError.invalidRequest }
@@ -192,13 +252,25 @@ public struct APIClient: MailNetworking, Sendable {
         let currentToken = try await tokens.current()
         try await ensureCurrentGeneration(requestGeneration)
 
-        var (data, status) = try await send(endpoint, method: method, body: body, token: currentToken)
+        var (data, status) = try await send(
+            endpoint,
+            method: method,
+            body: body,
+            contentType: contentType,
+            token: currentToken
+        )
         try await ensureCurrentGeneration(requestGeneration)
 
         if status == 401 {
             let renewedToken = try await tokens.renewed()
             try await ensureCurrentGeneration(requestGeneration)
-            (data, status) = try await send(endpoint, method: method, body: body, token: renewedToken)
+            (data, status) = try await send(
+                endpoint,
+                method: method,
+                body: body,
+                contentType: contentType,
+                token: renewedToken
+            )
             try await ensureCurrentGeneration(requestGeneration)
             if status == 401 {
                 await tokens.invalidateIfCurrent(requestGeneration)
@@ -224,6 +296,7 @@ public struct APIClient: MailNetworking, Sendable {
         _ endpoint: Endpoint,
         method: String,
         body: Data?,
+        contentType: String?,
         token: String
     ) async throws -> (Data, Int) {
         guard let url = endpoint.url else { throw APIError.invalidRequest }
@@ -233,8 +306,8 @@ public struct APIClient: MailNetworking, Sendable {
         request.timeoutInterval = endpoint.timeoutInterval
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if body != nil {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if body != nil, let contentType {
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
 
         do {

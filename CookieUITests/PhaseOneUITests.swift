@@ -11,12 +11,12 @@ final class PhaseOneUITests: XCTestCase {
         app.launchArguments = ["-UITesting"]
         app.launch()
 
-        // Through Phase 4, Today, Mail, Plan, and Search work; Automations stays hidden until Phase 5.
+        // All 5 tabs are live in Phase 5: Today, Mail, Plan, Automations, plus Search.
         XCTAssertTrue(app.tabBars.buttons["Today"].waitForExistence(timeout: 5))
         let mailTab = app.tabBars.buttons["Mail"]
         XCTAssertTrue(mailTab.waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Plan"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.tabBars.buttons["Automations"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Automations"].waitForExistence(timeout: 5))
         mailTab.tap()
 
         // Needs you shows the sample email row.

@@ -42,6 +42,7 @@ public enum CookieAPIEndpoints {
     public static let aiHost = "ai-api.infinitywave.online"
     public static let tasksHost = "tasks-api.infinitywave.online"
     public static let calendarHost = "calendar-api.infinitywave.online"
+    public static let automationsHost = "automations-api.infinitywave.online"
 
     public static let messages = Endpoint(host: messagesHost, path: "/messages")
     public static let wsTicket = Endpoint(host: notificationsHost, path: "/ws-ticket")
@@ -56,6 +57,9 @@ public enum CookieAPIEndpoints {
         queryItems: [URLQueryItem(name: "view", value: "tree")]
     )
     public static let projects = Endpoint(host: tasksHost, path: "/projects")
+    public static let documents = Endpoint(host: tasksHost, path: "/documents")
+    public static let files = Endpoint(host: tasksHost, path: "/files", timeoutInterval: 120)
+    public static let automations = Endpoint(host: automationsHost, path: "/automations")
     public static let calendarEventsBase = Endpoint(host: calendarHost, path: "/calendar-events")
     public static let inboxPause = Endpoint(host: emailsHost, path: "/emails/inbox-pause")
 

@@ -1,0 +1,306 @@
+import Foundation
+
+// MARK: - Automations
+
+public struct AutomationItem: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public var name: String
+    public var instruction: String
+    public var enabled: Bool
+    public let system: Bool
+
+    public init(
+        id: String,
+        name: String,
+        instruction: String,
+        enabled: Bool,
+        system: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.instruction = instruction
+        self.enabled = enabled
+        self.system = system
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, instruction, enabled, system
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Automation"
+        instruction = try container.decodeIfPresent(String.self, forKey: .instruction) ?? ""
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        system = try container.decodeIfPresent(Bool.self, forKey: .system) ?? false
+    }
+}
+
+public struct AutomationsResponse: Codable, Equatable, Sendable {
+    public let automations: [AutomationItem]
+
+    public init(automations: [AutomationItem]) {
+        self.automations = automations
+    }
+}
+
+public struct AutomationSingleResponse: Codable, Equatable, Sendable {
+    public let automation: AutomationItem
+
+    public init(automation: AutomationItem) {
+        self.automation = automation
+    }
+}
+
+public struct UpdateAutomationRequest: Encodable, Equatable, Sendable {
+    public let id: String
+    public let enabled: Bool
+
+    public init(id: String, enabled: Bool) {
+        self.id = id
+        self.enabled = enabled
+    }
+}
+
+public struct AutomationEventTrigger: Encodable, Equatable, Sendable {
+    public let kind: String
+    public let event: String
+
+    public init(kind: String = "event", event: String = "mail_received") {
+        self.kind = kind
+        self.event = event
+    }
+}
+
+public struct CreateAutomationRequest: Encodable, Equatable, Sendable {
+    public let name: String
+    public let instruction: String
+    public let trigger: AutomationEventTrigger
+    public let useCookieMcp: Bool
+
+    public init(
+        name: String,
+        instruction: String,
+        trigger: AutomationEventTrigger = AutomationEventTrigger(),
+        useCookieMcp: Bool = true
+    ) {
+        self.name = name
+        self.instruction = instruction
+        self.trigger = trigger
+        self.useCookieMcp = useCookieMcp
+    }
+}
+
+// MARK: - Documents & Files
+
+public struct DocumentFolder: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let parentId: String?
+    public let title: String
+
+    public init(id: String, parentId: String? = nil, title: String) {
+        self.id = id
+        self.parentId = parentId
+        self.title = title
+    }
+}
+
+public struct DocumentSummary: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let folderId: String?
+    public let title: String
+    public let updatedAt: Date?
+    public let createdAt: Date?
+
+    public init(
+        id: String,
+        folderId: String? = nil,
+        title: String,
+        updatedAt: Date? = nil,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.folderId = folderId
+        self.title = title
+        self.updatedAt = updatedAt
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, folderId, title, updatedAt, createdAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        folderId = try container.decodeIfPresent(String.self, forKey: .folderId)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
+        updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
+        createdAt = try? container.decodeIfPresent(Date.self, forKey: .createdAt)
+    }
+}
+
+public struct DocumentsWorkspaceResponse: Codable, Equatable, Sendable {
+    public let folders: [DocumentFolder]
+    public let documents: [DocumentSummary]
+
+    public init(folders: [DocumentFolder] = [], documents: [DocumentSummary] = []) {
+        self.folders = folders
+        self.documents = documents
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case folders, documents
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        folders = (try? container.decodeIfPresent([DocumentFolder].self, forKey: .folders)) ?? []
+        documents = (try? container.decodeIfPresent([DocumentSummary].self, forKey: .documents)) ?? []
+    }
+}
+
+public struct SavedFile: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let folderId: String?
+    public let name: String
+    public let mimeType: String?
+    public let sizeBytes: Int?
+    public let createdAt: Date?
+    public let updatedAt: Date?
+
+    public init(
+        id: String,
+        folderId: String? = nil,
+        name: String,
+        mimeType: String? = nil,
+        sizeBytes: Int? = nil,
+        createdAt: Date? = nil,
+        updatedAt: Date? = nil
+    ) {
+        self.id = id
+        self.folderId = folderId
+        self.name = name
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public var kindLabel: String {
+        let mime = (mimeType ?? "").lowercased()
+        let lowerName = name.lowercased()
+        if mime.contains("pdf") || lowerName.hasSuffix(".pdf") { return "PDF" }
+        if mime.contains("word") || mime.contains("officedocument.wordprocessingml")
+            || lowerName.hasSuffix(".docx") || lowerName.hasSuffix(".doc")
+        {
+            return "Word"
+        }
+        if mime.hasPrefix("image/") || lowerName.hasSuffix(".png") || lowerName.hasSuffix(".jpg") {
+            return "Image"
+        }
+        return "File"
+    }
+
+    public var displayTitle: String {
+        if let dot = name.lastIndex(of: "."), dot > name.startIndex {
+            return String(name[..<dot])
+        }
+        return name
+    }
+}
+
+public struct FilesListResponse: Codable, Equatable, Sendable {
+    public let files: [SavedFile]
+
+    public init(files: [SavedFile] = []) {
+        self.files = files
+    }
+}
+
+public struct FileUploadResponse: Codable, Equatable, Sendable {
+    public let file: SavedFile
+
+    public init(file: SavedFile) {
+        self.file = file
+    }
+}
+
+public struct DocumentLinkBlockData: Encodable, Equatable, Sendable {
+    public let text: String
+    public init(text: String) { self.text = text }
+}
+
+public struct DocumentLinkBlock: Encodable, Equatable, Sendable {
+    public let type: String
+    public let data: DocumentLinkBlockData
+
+    public init(url: String) {
+        self.type = "paragraph"
+        self.data = DocumentLinkBlockData(text: url)
+    }
+}
+
+public struct CreateDocumentLinkRequest: Encodable, Equatable, Sendable {
+    public let title: String
+    public let folderId: String?
+    public let blocks: [DocumentLinkBlock]
+
+    public init(title: String, url: String, folderId: String?) {
+        self.title = title
+        self.folderId = folderId
+        self.blocks = [DocumentLinkBlock(url: url)]
+    }
+}
+
+public struct DocumentSingleResponse: Codable, Equatable, Sendable {
+    public let document: DocumentSummary
+
+    public init(document: DocumentSummary) {
+        self.document = document
+    }
+}
+
+public struct UnifiedDocumentRow: Hashable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let kindLabel: String
+    public let folderName: String?
+    public let date: Date
+
+    public init(
+        id: String,
+        title: String,
+        kindLabel: String,
+        folderName: String?,
+        date: Date
+    ) {
+        self.id = id
+        self.title = title
+        self.kindLabel = kindLabel
+        self.folderName = folderName
+        self.date = date
+    }
+
+    public var metadataLine: String {
+        if let folderName, !folderName.isEmpty {
+            return "\(kindLabel), \(folderName)"
+        }
+        return kindLabel
+    }
+
+    public func formattedDate(
+        relativeTo now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = Locale(identifier: "en_GB")
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.dateFormat = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            ? "d MMM"
+            : "d MMM yyyy"
+        return formatter.string(from: date)
+    }
+}

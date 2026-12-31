@@ -5,13 +5,16 @@ struct SearchView: View {
     let mailStore: MailStore
     let todayStore: TodayStore
     let planStore: PlanStore
+    let documentsStore: DocumentsStore
     let client: any MailNetworking
     let cache: any MailCaching
     let onSelectSegment: (MailSegment) -> Void
     let onOpenProjects: () -> Void
+    let onOpenAutomations: () -> Void
 
     @State private var showComposeSheet = false
     @State private var showNewTaskSheet = false
+    @State private var showAddDocumentSheet = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -52,6 +55,11 @@ struct SearchView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
                 }
+                .sheet(isPresented: $showAddDocumentSheet) {
+                    AddDocumentSheet(documentsStore: documentsStore)
+                        .presentationDetents([.medium])
+                        .presentationDragIndicator(.visible)
+                }
         }
     }
 
@@ -63,6 +71,11 @@ struct SearchView: View {
                 Section("Create") {
                     shortcutButton("Email") { showComposeSheet = true }
                     shortcutButton("Task") { showNewTaskSheet = true }
+                    shortcutButton("Document") {
+                        Task { await documentsStore.loadIfNeeded() }
+                        showAddDocumentSheet = true
+                    }
+                    shortcutButton("Automation", action: onOpenAutomations)
                 }
 
                 Section("Go to") {
@@ -82,6 +95,17 @@ struct SearchView: View {
                     .listRowBackground(CookieColor.card)
 
                     shortcutButton("Projects", action: onOpenProjects)
+
+                    NavigationLink {
+                        DocumentsView(documentsStore: documentsStore)
+                    } label: {
+                        Text("Documents")
+                            .font(.body)
+                            .foregroundStyle(CookieColor.forest)
+                            .frame(minHeight: 44)
+                    }
+                    .listRowBackground(CookieColor.card)
+                    .accessibilityIdentifier("search-go-to-documents")
 
                     ForEach(MailSegment.allCases) { segment in
                         shortcutButton(segment.title) { onSelectSegment(segment) }

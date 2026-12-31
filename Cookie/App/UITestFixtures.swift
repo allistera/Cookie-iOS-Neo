@@ -59,6 +59,10 @@ actor UITestMailClient: MailNetworking {
     private var timelineItems: [TimelineItem]
     private var planProjects: [TaskProject]
     private var planItems: [PlanTaskItem]
+    private var automations: [AutomationItem]
+    private var docFolders: [DocumentFolder]
+    private var docFiles: [SavedFile]
+    private var docItems: [DocumentSummary]
     private var pausedAt: Date?
 
     init(emptyInbox: Bool, offline: Bool) {
@@ -170,8 +174,73 @@ actor UITestMailClient: MailNetworking {
             self.timelineItems = []
             self.planProjects = []
             self.planItems = []
+            self.automations = []
+            self.docFolders = []
+            self.docFiles = []
+            self.docItems = []
         } else {
             let tomorrowISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 1, to: now) ?? now, calendar: cal)
+            self.automations = [
+                AutomationItem(
+                    id: "auto-deadline",
+                    name: "When a message has a deadline",
+                    instruction: "Add it to Today",
+                    enabled: true
+                ),
+                AutomationItem(
+                    id: "auto-answer",
+                    name: "When someone needs an answer",
+                    instruction: "Draft a reply for me to check",
+                    enabled: true
+                ),
+                AutomationItem(
+                    id: "auto-newsletter",
+                    name: "When a newsletter arrives",
+                    instruction: "File it in Feed",
+                    enabled: true
+                ),
+                AutomationItem(
+                    id: "auto-bill",
+                    name: "When a bill or receipt arrives",
+                    instruction: "File it in Paper trail",
+                    enabled: true
+                ),
+                AutomationItem(
+                    id: "auto-meet",
+                    name: "When someone asks to meet",
+                    instruction: "Offer times when I'm free",
+                    enabled: false
+                ),
+            ]
+            self.docFolders = [
+                DocumentFolder(id: "fld-work", title: "Work"),
+                DocumentFolder(id: "fld-home", title: "Home"),
+                DocumentFolder(id: "fld-side", title: "Side projects"),
+            ]
+            self.docFiles = [
+                SavedFile(
+                    id: "file-insurance",
+                    folderId: "fld-home",
+                    name: "Home insurance policy.pdf",
+                    mimeType: "application/pdf",
+                    updatedAt: now.addingTimeInterval(-7 * day)
+                ),
+                SavedFile(
+                    id: "file-reliability",
+                    folderId: "fld-work",
+                    name: "Reliability review notes.docx",
+                    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    updatedAt: now.addingTimeInterval(-11 * day)
+                ),
+                SavedFile(
+                    id: "file-garden",
+                    folderId: "fld-side",
+                    name: "Garden room drawings.pdf",
+                    mimeType: "application/pdf",
+                    updatedAt: now.addingTimeInterval(-18 * day)
+                ),
+            ]
+            self.docItems = []
             self.planProjects = [
                 TaskProject(id: "sec-work", parentId: nil, name: "Work", position: 0),
                 TaskProject(id: "proj-admin", parentId: "sec-work", name: "Admin", position: 0),
@@ -351,6 +420,21 @@ actor UITestMailClient: MailNetworking {
             return try decoder.decode(Response.self, from: data)
         }
 
+        if endpoint.path == "/automations" {
+            let data = try camelEncoder.encode(AutomationsResponse(automations: automations))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/documents" {
+            let data = try snakeEncoder.encode(DocumentsWorkspaceResponse(folders: docFolders, documents: docItems))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/files" {
+            let data = try snakeEncoder.encode(FilesListResponse(files: docFiles))
+            return try decoder.decode(Response.self, from: data)
+        }
+
         if endpoint.path == "/projects" {
             let data = try camelEncoder.encode(TaskProjectsResponse(projects: planProjects))
             return try decoder.decode(Response.self, from: data)
@@ -411,6 +495,31 @@ actor UITestMailClient: MailNetworking {
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
         let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path == "/automations", let create = body as? CreateAutomationRequest {
+            let item = AutomationItem(
+                id: "auto-\(UUID().uuidString.prefix(8))",
+                name: create.name,
+                instruction: create.instruction,
+                enabled: true
+            )
+            automations.append(item)
+            let data = try camelEncoder.encode(AutomationSingleResponse(automation: item))
+            return try decoder.decode(Response.self, from: data)
+        }
+
+        if endpoint.path == "/documents", let create = body as? CreateDocumentLinkRequest {
+            let doc = DocumentSummary(
+                id: "doc-\(UUID().uuidString.prefix(8))",
+                folderId: create.folderId,
+                title: create.title,
+                updatedAt: Date(),
+                createdAt: Date()
+            )
+            docItems.insert(doc, at: 0)
+            let data = try JSONEncoder.cookieAPI().encode(DocumentSingleResponse(document: doc))
+            return try decoder.decode(Response.self, from: data)
+        }
 
         if endpoint.path == "/task-items", let create = body as? CreateTaskItemRequest {
             let item = PlanTaskItem(
@@ -492,6 +601,14 @@ actor UITestMailClient: MailNetworking {
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
         let camelEncoder = JSONEncoder.cookieCamelCase()
+
+        if endpoint.path == "/automations", let update = body as? UpdateAutomationRequest {
+            if let index = automations.firstIndex(where: { $0.id == update.id }) {
+                automations[index].enabled = update.enabled
+                let data = try camelEncoder.encode(AutomationSingleResponse(automation: automations[index]))
+                return try decoder.decode(Response.self, from: data)
+            }
+        }
 
         if endpoint.path == "/task-items", let update = body as? UpdateTaskItemRequest {
             if let index = planItems.firstIndex(where: { $0.id == update.id }) {
@@ -596,5 +713,28 @@ actor UITestMailClient: MailNetworking {
             return empty
         }
         throw APIError.decoding
+    }
+
+    func uploadMultipart<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        fileData: Data,
+        filename: String,
+        mimeType: String,
+        extraFields: [String: String],
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        if isOffline { throw APIError.offline }
+        let file = SavedFile(
+            id: "file-\(UUID().uuidString.prefix(8))",
+            folderId: extraFields["folder"],
+            name: filename,
+            mimeType: mimeType,
+            sizeBytes: fileData.count,
+            createdAt: Date(),
+            updatedAt: Date()
+        )
+        docFiles.insert(file, at: 0)
+        let data = try JSONEncoder.cookieAPI().encode(FileUploadResponse(file: file))
+        return try decoder.decode(Response.self, from: data)
     }
 }

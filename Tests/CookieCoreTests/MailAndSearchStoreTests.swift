@@ -118,6 +118,17 @@ private actor StubMailNetworking: MailNetworking {
         }
         throw APIError.decoding
     }
+
+    func uploadMultipart<Response: Decodable & Sendable>(
+        _ endpoint: Endpoint,
+        fileData: Data,
+        filename: String,
+        mimeType: String,
+        extraFields: [String: String],
+        decoder: JSONDecoder
+    ) async throws -> Response {
+        throw APIError.server(status: 404)
+    }
 }
 
 @Suite("Mail, Detail, and Search Stores")

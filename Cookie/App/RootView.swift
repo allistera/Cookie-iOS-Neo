@@ -4,6 +4,7 @@ enum AppTab: Hashable {
     case today
     case mail
     case plan
+    case automations
     case search
 }
 
@@ -25,7 +26,6 @@ struct RootView: View {
                 SignInView(isSigningIn: true, notice: nil, onSignIn: {})
 
             case .signedIn(let profile):
-                // Phase 4 shows working tabs: Today, Mail, Plan, and Search.
                 TabView(selection: $selectedTab) {
                     Tab("Today", systemImage: "checklist", value: AppTab.today) {
                         TodayView(
@@ -56,12 +56,17 @@ struct RootView: View {
                         )
                     }
 
+                    Tab("Automations", systemImage: "bolt", value: AppTab.automations) {
+                        AutomationsView(automationsStore: environment.automationsStore)
+                    }
+
                     Tab(value: AppTab.search, role: .search) {
                         SearchView(
                             searchStore: environment.searchStore,
                             mailStore: environment.mailStore,
                             todayStore: environment.todayStore,
                             planStore: environment.planStore,
+                            documentsStore: environment.documentsStore,
                             client: environment.client,
                             cache: environment.cache,
                             onSelectSegment: { segment in
@@ -71,6 +76,9 @@ struct RootView: View {
                             onOpenProjects: {
                                 environment.planStore.selectedSegment = .projects
                                 selectedTab = .plan
+                            },
+                            onOpenAutomations: {
+                                selectedTab = .automations
                             }
                         )
                     }

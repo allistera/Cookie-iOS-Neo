@@ -29,6 +29,12 @@ Native SwiftUI iPhone app for Cookie, targeting **iOS 27.0** with system-drawn L
 - **Week**: 7-day strip, day-grouped events (`Forest` bar), scheduled tasks (`SwitchOn` bar), and deadlines (`Urgent` bar), plus `"Without a time"` tasks with one-tap `"Find a time"` working-hours scheduling (`PATCH /task-items`).
 - **Projects**: Collapsible project cards grouped under top-level spaces (`Work`, `Home`, `Side projects`), progress counts, indented subtasks, and completion synced with Cookie Desktop & Web.
 
+### Phase 5 — Automations & Documents
+- **Full 5-tab `TabView`**: `Today`, `Mail`, `Plan`, `Automations`, plus detached `Search` (`Tab(role: .search)`).
+- **Automations**: Running count, native `SwitchOn`-tinted `Toggle` switches (`PATCH /automations`), and `"Add another in your own words"` natural-language creation card (`POST /automations`).
+- **Documents**: Unified files & documents list (`GET /files`, `GET /documents`), plus medium-detent `"Add a document"` sheet with **`Scan with camera`** (VisionKit `VNDocumentCameraViewController` → PDFKit merge → multipart `POST /files`, requesting camera access only on first tap), **`Choose a file`** (`.fileImporter`), **`Paste a link`** (scheme-validated `POST /documents`), and **`Keep in`** folder `Menu`.
+- **Search**: Full **Create** (`Email`, `Task`, `Document`, `Automation`) and **Go to** (`Catch up`, `Projects`, `Documents`, `Needs you`, `Feed`, `Paper trail`) shortcuts alongside live & offline mail search.
+
 ## Running Tests
 
 - **Local core unit tests**:
