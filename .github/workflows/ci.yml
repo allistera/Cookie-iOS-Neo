@@ -13,30 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  core-tests:
-    name: Core Unit Tests (SwiftPM)
-    runs-on: xcode-27
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Select Xcode
-        run: |
-          source scripts/toolchain.env
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
-      - name: Run CookieCore unit tests
-        run: swift test
-
   build:
-    name: Build iOS 27 App
+    name: Build & Core Unit Tests
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up toolchain
         run: scripts/ci/setup.sh
+      - name: Run CookieCore unit tests (SwiftPM)
+        run: swift test
       - name: Generate Xcode project
         run: xcodegen generate
-      - name: Build for iOS Simulator
+      - name: Build iOS 27 app for Simulator
         run: |
           xcodebuild build \
             -project Cookie.xcodeproj \
@@ -46,10 +35,12 @@ jobs:
 
   test:
     name: Test (${{ matrix.size }} iPhone)
+    needs: build
     runs-on: xcode-27
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         size: [smallest, largest]
     steps:
