@@ -11,6 +11,7 @@ struct TodayView: View {
 
     @State private var notifications = NotificationPermissionManager()
     @State private var copiedCodeID: String?
+    @State private var pasteboardClearTask: Task<Void, Never>?
     @State private var showNotificationDeniedAlert = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -270,8 +271,7 @@ struct TodayView: View {
                     }
                     Spacer()
                     Button(copiedCodeID == code.id ? "Copied" : "Copy") {
-                        UIPasteboard.general.string = code.code
-                        copiedCodeID = code.id
+                        copyVerificationCode(code)
                     }
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.borderedProminent)
@@ -280,7 +280,11 @@ struct TodayView: View {
                     .frame(minHeight: 44)
 
                     Button {
-                        Task { await todayStore.dismissCode(code) }
+                        Task {
+                            if await todayStore.dismissCode(code) {
+                                await archiveMailLocally(id: code.messageId)
+                            }
+                        }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.footnote.weight(.semibold))
@@ -374,7 +378,7 @@ struct TodayView: View {
             Button {
                 Task {
                     if await todayStore.complete(item), case .mail(let messageID) = item.sourceKind {
-                        mailStore.removeLocally(id: messageID)
+                        await archiveMailLocally(id: messageID)
                     }
                 }
             } label: {
@@ -483,6 +487,28 @@ struct TodayView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("today-catch-up-row")
+    }
+
+    private func copyVerificationCode(_ code: LiveOTPCode) {
+        UIPasteboard.general.string = code.code
+        copiedCodeID = code.id
+        pasteboardClearTask?.cancel()
+        let copied = code.code
+        pasteboardClearTask = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            if UIPasteboard.general.string == copied {
+                UIPasteboard.general.items = []
+            }
+            if copiedCodeID == code.id {
+                copiedCodeID = nil
+            }
+        }
+    }
+
+    private func archiveMailLocally(id: String) async {
+        mailStore.removeLocally(id: id)
+        await cache.updateEmailState(id: id, isUnread: nil, removeFromAllSegments: true)
     }
 
     private func linkedEmail(for item: TodayAttentionItem) -> EmailSummary? {
