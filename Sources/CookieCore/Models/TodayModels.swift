@@ -12,9 +12,9 @@ public enum CalendarDayFormat {
     public static func parseISODate(_ value: String, calendar: Calendar = .current) -> Date? {
         let parts = value.split(separator: "-")
         guard parts.count == 3,
-              let year = Int(parts[0]),
-              let month = Int(parts[1]),
-              let day = Int(parts[2])
+            let year = Int(parts[0]),
+            let month = Int(parts[1]),
+            let day = Int(parts[2])
         else { return nil }
         return calendar.date(from: DateComponents(year: year, month: month, day: day))
     }
@@ -46,7 +46,8 @@ public enum CalendarDayFormat {
             return ("Due \(dayName)", dayDelta <= 3)
         }
 
-        let format = calendar.component(.year, from: due) == calendar.component(.year, from: now)
+        let format =
+            calendar.component(.year, from: due) == calendar.component(.year, from: now)
             ? "d MMMM"
             : "d MMMM yyyy"
         let formatted = CookieDateFormatters.format(due, dateFormat: format, calendar: calendar, locale: locale)
@@ -152,6 +153,12 @@ public struct LiveOTPCode: Codable, Hashable, Identifiable, Sendable {
 }
 
 public struct LiveMailItem: Codable, Hashable, Identifiable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case id = "messageId"
+        case fromName, fromAddress, subject, snippet, sentAt, reason
+        case aiPreview = "preview"
+    }
+
     public let id: String
     public let fromName: String?
     public let fromAddress: String
@@ -214,7 +221,7 @@ public struct TodayLiveSignals: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         codes = (try? container.decodeIfPresent([LiveOTPCode].self, forKey: .codes)) ?? []
-        mail = (try? container.decodeIfPresent([LiveMailItem].self, forKey: .mail)) ?? []
+        mail = try container.decodeIfPresent([LiveMailItem].self, forKey: .mail) ?? []
     }
 }
 
@@ -233,8 +240,8 @@ public struct TodayPayload: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        tasks = (try? container.decodeIfPresent([TodayTask].self, forKey: .tasks)) ?? []
-        live = (try? container.decodeIfPresent(TodayLiveSignals.self, forKey: .live)) ?? TodayLiveSignals()
+        tasks = try container.decodeIfPresent([TodayTask].self, forKey: .tasks) ?? []
+        live = try container.decodeIfPresent(TodayLiveSignals.self, forKey: .live) ?? TodayLiveSignals()
     }
 }
 
@@ -345,6 +352,7 @@ public struct CalendarEvent: Codable, Hashable, Identifiable, Sendable {
 public struct CalendarEventsResponse: Codable, Equatable, Sendable {
     public let events: [CalendarEvent]
     public let truncated: Bool
+    public private(set) var googleError: String?
 
     public init(events: [CalendarEvent], truncated: Bool = false) {
         self.events = events
@@ -352,12 +360,13 @@ public struct CalendarEventsResponse: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case events, truncated
+        case events, truncated, googleError
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        events = (try? container.decodeIfPresent([CalendarEvent].self, forKey: .events)) ?? []
+        googleError = try container.decodeIfPresent(String.self, forKey: .googleError)
+        events = try container.decodeIfPresent([CalendarEvent].self, forKey: .events) ?? []
         truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
     }
 }
@@ -392,35 +401,6 @@ public struct TodayAttentionItem: Hashable, Identifiable, Sendable {
         self.isUrgent = isUrgent
         self.messageID = messageID
         self.sourceKind = sourceKind
-    }
-}
-
-public struct InboxPauseResponse: Codable, Equatable, Sendable {
-    public let pausedAt: Date?
-
-    public init(pausedAt: Date?) {
-        self.pausedAt = pausedAt
-    }
-}
-
-public struct InboxPauseUpdateRequest: Encodable, Equatable, Sendable {
-    public let pausedAt: String?
-
-    public init(pausedAt: Date?) {
-        self.pausedAt = pausedAt.map { ISO8601Date.format($0) }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case pausedAt
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        if let pausedAt {
-            try container.encode(pausedAt, forKey: .pausedAt)
-        } else {
-            try container.encodeNil(forKey: .pausedAt)
-        }
     }
 }
 
@@ -493,7 +473,7 @@ public struct TimelineResponse: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        items = (try? container.decodeIfPresent([TimelineItem].self, forKey: .items)) ?? []
+        items = try container.decodeIfPresent([TimelineItem].self, forKey: .items) ?? []
         truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
     }
 }
@@ -519,8 +499,15 @@ public struct CatchUpRow: Hashable, Identifiable, Sendable {
     public let title: String
     public let subtitle: String
     public let messageID: String?
+    public let sender: TimelinePerson?
+    public let sentAt: Date?
 
-    public init(id: String, title: String, subtitle: String, messageID: String? = nil) {
+    public init(
+        id: String, title: String, subtitle: String, messageID: String? = nil,
+        sender: TimelinePerson? = nil, sentAt: Date? = nil
+    ) {
+        self.sender = sender
+        self.sentAt = sentAt
         self.id = id
         self.title = title
         self.subtitle = subtitle

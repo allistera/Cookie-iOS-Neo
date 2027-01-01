@@ -256,11 +256,11 @@ struct CatchUpView: View {
         }
         return EmailSummary(
             id: messageID,
-            fromName: nil,
-            fromAddress: "",
+            fromName: row.sender?.name,
+            fromAddress: row.sender?.address ?? "",
             subject: row.title,
             snippet: row.subtitle,
-            sentAt: Date(),
+            sentAt: row.sentAt ?? .distantPast,
             isUnread: false
         )
     }

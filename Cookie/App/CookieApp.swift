@@ -22,7 +22,8 @@ final class AppEnvironment {
     let automationsStore: AutomationsStore
     let documentsStore: DocumentsStore
     let searchStore: SearchStore
-    let realtimeClient: InboxRealtimeClient?
+    private(set) var realtimeClient: InboxRealtimeClient?
+    var activeTab: AppTab = .today
 
     init(
         session: Session,
@@ -34,8 +35,8 @@ final class AppEnvironment {
         self.session = session
         self.cache = cache
         self.client = client
-        let mailStore = MailStore(client: client, cache: cache)
         let todayStore = TodayStore(client: client, defaults: defaults)
+        let mailStore = MailStore(client: client, cache: cache, pauseDate: { todayStore.pausedAt })
         let planStore = PlanStore(client: client)
         self.mailStore = mailStore
         self.todayStore = todayStore
@@ -44,13 +45,27 @@ final class AppEnvironment {
         self.documentsStore = DocumentsStore(client: client)
         self.searchStore = SearchStore(client: client, cache: cache)
         if enableRealtime {
-            self.realtimeClient = InboxRealtimeClient(client: client) {
-                await mailStore.handleRealtimeUpdate()
-                await todayStore.refresh()
-                await planStore.refresh()
+            realtimeClient = InboxRealtimeClient(client: client) { [weak self] in
+                await self?.refreshVisibleTab()
             }
-        } else {
-            self.realtimeClient = nil
+        }
+        session.onSessionEnd = { [weak self] in
+            self?.resetAllStoresForSignOut()
+            await self?.realtimeClient?.stop()
+        }
+    }
+
+    // InboxHub notifications carry no resource IDs. Defer hidden tabs to their next appearance.
+    func refreshVisibleTab() async {
+        guard !Task.isCancelled, case .signedIn = session.state else { return }
+        todayStore.invalidate()
+        planStore.invalidate()
+        mailStore.invalidateSegments()
+        switch activeTab {
+        case .today: await todayStore.refresh()
+        case .plan: await planStore.refresh()
+        case .mail where !todayStore.isPaused: await mailStore.refresh()
+        default: break
         }
     }
 

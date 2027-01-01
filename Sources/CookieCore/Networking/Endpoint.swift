@@ -61,7 +61,6 @@ public enum CookieAPIEndpoints {
     public static let files = Endpoint(host: tasksHost, path: "/files", timeoutInterval: 120)
     public static let automations = Endpoint(host: automationsHost, path: "/automations")
     public static let calendarEventsBase = Endpoint(host: calendarHost, path: "/calendar-events")
-    public static let inboxPause = Endpoint(host: emailsHost, path: "/emails/inbox-pause")
 
     public static func draft(id: String) -> Endpoint {
         Endpoint(host: draftsHost, path: "/drafts/\(id)")

@@ -88,10 +88,13 @@ struct RootView: View {
                 .task {
                     await environment.realtimeClient?.start()
                 }
-                .onChange(of: environment.session.state) { _, newState in
-                    if case .signedOut = newState {
-                        environment.resetAllStoresForSignOut()
-                        Task { await environment.realtimeClient?.stop() }
+                .onChange(of: selectedTab, initial: true) { _, tab in
+                    environment.activeTab = tab
+                }
+                .onChange(of: environment.todayStore.pausedAt) { _, pause in
+                    environment.mailStore.invalidateSegments()
+                    if pause == nil && selectedTab == .mail {
+                        Task { await environment.mailStore.refresh() }
                     }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
@@ -99,9 +102,7 @@ struct RootView: View {
                     case .active:
                         Task {
                             await environment.realtimeClient?.start()
-                            await environment.todayStore.refresh()
-                            await environment.mailStore.refresh()
-                            await environment.planStore.refresh()
+                            await environment.refreshVisibleTab()
                         }
                     case .background:
                         Task { await environment.realtimeClient?.stop() }
@@ -111,13 +112,12 @@ struct RootView: View {
                 }
             }
         }
+        .onChange(of: environment.session.state) { _, state in
+            if case .signedOut = state { selectedTab = .today }
+        }
     }
 
     private func handleSignOut() {
-        environment.resetAllStoresForSignOut()
-        Task {
-            await environment.realtimeClient?.stop()
-            await environment.session.signOut()
-        }
+        Task { await environment.session.signOut() }
     }
 }

@@ -22,6 +22,11 @@ public final class PlanStore {
     public var expandedTaskIDs: Set<String> = []
     public var actionError: String?
 
+    private var calendarThrough: String?
+    private var needsRefresh = false
+    private var pendingTaskIDs: Set<String> = []
+    private var sessionID = UUID()
+    private var refreshID = UUID()
     private let client: any MailNetworking
     private let now: @Sendable () -> Date
     private let calendar: Calendar
@@ -114,13 +119,14 @@ public final class PlanStore {
             guard !entries.isEmpty else { continue }
             entries.sort { $0.sortMinutes < $1.sortMinutes }
 
-            let heading: String = if day.id == todayISO {
-                "Today"
-            } else if day.id == tomorrowISO {
-                "Tomorrow"
-            } else {
-                CookieDateFormatters.format(day.date, dateFormat: "EEEE", calendar: calendar)
-            }
+            let heading: String =
+                if day.id == todayISO {
+                    "Today"
+                } else if day.id == tomorrowISO {
+                    "Tomorrow"
+                } else {
+                    CookieDateFormatters.format(day.date, dateFormat: "EEEE", calendar: calendar)
+                }
 
             sections.append(PlanWeekDaySection(id: day.id, heading: heading, entries: entries))
         }
@@ -129,7 +135,8 @@ public final class PlanStore {
     }
 
     public var tasksWithoutTime: [PlanTaskItem] {
-        return taskItems
+        return
+            taskItems
             .filter { task in
                 !task.isCompleted
                     && task.parentId == nil
@@ -138,34 +145,45 @@ public final class PlanStore {
             .sorted { ($0.dueDate ?? "9999-12-31") < ($1.dueDate ?? "9999-12-31") }
     }
 
-    public var projectSections: [ProjectSection] {
-        var childrenByParent: [String: [TaskProject]] = [:]
-        for project in projects {
-            if let parentId = project.parentId {
-                childrenByParent[parentId, default: []].append(project)
+    public private(set) var projectSections: [ProjectSection] = []
+
+    private func rebuildProjects() {
+        let children = Dictionary(grouping: projects.sorted { $0.position < $1.position }, by: \.parentId)
+        let tasks = Dictionary(grouping: taskItems.filter { $0.parentId == nil }, by: \.projectId)
+        let subtasks = Dictionary(grouping: taskItems.filter { $0.parentId != nil }, by: \.parentId)
+        func node(_ project: TaskProject, depth: Int = 0) -> ProjectNode {
+            let roots = (tasks[project.id] ?? []).sorted { $0.position < $1.position }
+            var descendants: [String: [PlanTaskItem]] = [:]
+            var queue = roots.map(\.id)
+            while let id = queue.popLast() {
+                guard descendants[id] == nil, let items = subtasks[id] else { continue }
+                descendants[id] = items.sorted { $0.position < $1.position }
+                queue.append(contentsOf: items.map(\.id))
             }
+            return ProjectNode(project: project, depth: depth, tasks: roots, subtasksByParentID: descendants)
         }
-        let topLevel = projects.filter { $0.parentId == nil }.sorted { $0.position < $1.position }
 
         var sections: [ProjectSection] = []
         var standalone: [ProjectNode] = []
-
-        for parent in topLevel {
-            if let children = childrenByParent[parent.id], !children.isEmpty {
-                let nodes = children
-                    .sorted { $0.position < $1.position }
-                    .map { buildProjectNode(for: $0) }
-                sections.append(ProjectSection(id: parent.id, title: parent.name, projects: nodes))
-            } else {
-                standalone.append(buildProjectNode(for: parent))
+        for root in children[nil] ?? [] {
+            guard let direct = children[root.id] else {
+                standalone.append(node(root))
+                continue
             }
+            var nodes: [ProjectNode] = tasks[root.id] == nil ? [] : [node(root)]
+            var pending = direct.reversed().map { ($0, 0) }
+            while let (project, depth) = pending.popLast() {
+                nodes.append(node(project, depth: depth))
+                if let nested = children[project.id] {
+                    pending.append(contentsOf: nested.reversed().map { ($0, depth + 1) })
+                }
+            }
+            sections.append(ProjectSection(id: root.id, title: root.name, projects: nodes))
         }
-
         if !standalone.isEmpty {
             sections.append(ProjectSection(id: "standalone-projects", title: "Projects", projects: standalone))
         }
-
-        return sections
+        projectSections = sections
     }
 
     public var leafProjects: [TaskProject] {
@@ -174,20 +192,27 @@ public final class PlanStore {
         return leaves.isEmpty ? projects : leaves
     }
 
+    public func invalidate() { needsRefresh = true }
+
     public func loadIfNeeded() async {
-        if phase == .idle {
+        if phase == .idle || needsRefresh {
             await refresh()
         }
     }
 
     public func refresh() async {
+        let request = UUID()
+        refreshID = request
         if phase == .idle {
             phase = .loading
         }
 
+        needsRefresh = false
+        calendarThrough = nil
         let days = weekDays
         let fromISO = days.first?.id ?? CalendarDayFormat.isoDate(now(), calendar: calendar)
-        let toISO = days.last?.id ?? fromISO
+        let lastSearchDay = calendar.date(byAdding: .day, value: 6, to: now()) ?? now()
+        let toISO = CalendarDayFormat.isoDate(lastSearchDay, calendar: calendar)
         let tz = calendar.timeZone.identifier
 
         do {
@@ -208,9 +233,15 @@ public final class PlanStore {
                 projectsTask, itemsTask, eventsTask
             )
 
+            try Task.checkCancellation()
+            guard request == refreshID else { return }
             projects = projectsResponse.projects
             taskItems = itemsResponse.items
             weekEvents = eventsResponse.events
+            if !eventsResponse.truncated && eventsResponse.googleError == nil {
+                calendarThrough = toISO
+            }
+            rebuildProjects()
 
             if expandedProjectIDs.isEmpty, let firstProject = projectSections.first?.projects.first {
                 expandedProjectIDs.insert(firstProject.id)
@@ -221,14 +252,18 @@ public final class PlanStore {
 
             phase = .loaded
         } catch is CancellationError {
+            guard request == refreshID else { return }
+            if phase == .loading { phase = .idle }
             return
         } catch let error as APIError where error.isOffline {
+            guard request == refreshID else { return }
             if projects.isEmpty && taskItems.isEmpty && weekEvents.isEmpty {
                 phase = .offline
             } else {
                 phase = .loaded
             }
         } catch let error as APIError {
+            guard request == refreshID else { return }
             if projects.isEmpty && taskItems.isEmpty && weekEvents.isEmpty {
                 phase = .failed(error.userMessage)
             } else {
@@ -236,6 +271,7 @@ public final class PlanStore {
                 phase = .loaded
             }
         } catch {
+            guard request == refreshID else { return }
             if projects.isEmpty && taskItems.isEmpty && weekEvents.isEmpty {
                 phase = .failed(APIError.transport.userMessage)
             } else {
@@ -246,31 +282,45 @@ public final class PlanStore {
     }
 
     public func toggleTaskCompletion(_ task: PlanTaskItem) async -> Bool {
-        let nextCompleted = !task.isCompleted
-        let snapshot = taskItems
-
-        if let index = taskItems.firstIndex(where: { $0.id == task.id }) {
-            taskItems[index].completedAt = nextCompleted ? now() : nil
+        let completing = !task.isCompleted
+        let advances = completing && task.recurrence != nil
+        let request = UpdateTaskItemRequest(
+            id: task.id, completed: completing,
+            today: advances ? CalendarDayFormat.isoDate(now(), calendar: calendar) : nil,
+            expectedDueDate: advances ? task.dueDate : nil
+        )
+        return await updateTask(request) { row in
+            row.completedAt = completing ? now() : nil
         }
+    }
 
+    private func updateTask(_ request: UpdateTaskItemRequest, edit: (inout PlanTaskItem) -> Void) async -> Bool {
+        let id = request.id
+        guard let index = taskItems.firstIndex(where: { $0.id == id }),
+            pendingTaskIDs.insert(id).inserted
+        else { return false }
+        let session = sessionID
+        defer { if sessionID == session { pendingTaskIDs.remove(id) } }
+        let previous = taskItems[index]
+        edit(&taskItems[index])
+        let optimistic = taskItems[index]
+        rebuildProjects()
         do {
             let response: PlanTaskItemResponse = try await client.patch(
-                CookieAPIEndpoints.taskItems,
-                body: UpdateTaskItemRequest(id: task.id, completed: nextCompleted),
-                encoder: .cookieCamelCase(),
-                decoder: .cookieCamelCase()
+                CookieAPIEndpoints.taskItems, body: request,
+                encoder: .cookieCamelCase(), decoder: .cookieCamelCase()
             )
-            if let index = taskItems.firstIndex(where: { $0.id == task.id }) {
-                taskItems[index] = response.item
-            }
+            guard session == sessionID, let current = taskItems.firstIndex(where: { $0.id == id }) else { return false }
+            taskItems[current] = response.item
+            rebuildProjects()
             return true
-        } catch let error as APIError {
-            taskItems = snapshot
-            actionError = error.userMessage
-            return false
         } catch {
-            taskItems = snapshot
-            actionError = "Couldn’t update that task. Try again."
+            guard session == sessionID else { return false }
+            if let current = taskItems.firstIndex(of: optimistic) {
+                taskItems[current] = previous
+                rebuildProjects()
+            }
+            actionError = (error as? APIError ?? .transport).userMessage
             return false
         }
     }
@@ -291,6 +341,7 @@ public final class PlanStore {
             if weekday == 1 || weekday == 7 { continue }
 
             let iso = CalendarDayFormat.isoDate(date, calendar: calendar)
+            guard let calendarThrough, iso <= calendarThrough else { return nil }
             let dayStart = iso == todayISO ? max(workStart, Self.roundUp15(nowMinutes + 15)) : workStart
             if dayStart + duration > workEnd { continue }
 
@@ -298,7 +349,7 @@ public final class PlanStore {
             var candidate = dayStart
 
             for busy in busyIntervals {
-                if candidate + duration <= busy.start {
+                if candidate + duration <= min(busy.start, workEnd) {
                     return ScheduledSlot(
                         dateISO: iso,
                         startTime: Self.formatTime(minutes: candidate),
@@ -322,45 +373,28 @@ public final class PlanStore {
     }
 
     public func scheduleWithFoundTime(_ task: PlanTaskItem) async -> ScheduledSlot? {
+        guard let end = calendar.date(byAdding: .day, value: 6, to: now()),
+            let calendarThrough, CalendarDayFormat.isoDate(end, calendar: calendar) <= calendarThrough
+        else {
+            actionError = "The full calendar isn’t available. Refresh Plan before scheduling."
+            return nil
+        }
         guard let slot = findNextAvailableSlot(for: task) else {
             actionError = "No open working-hours slot found this week."
             return nil
         }
 
-        let snapshot = taskItems
-        if let index = taskItems.firstIndex(where: { $0.id == task.id }) {
-            taskItems[index].dueDate = slot.dateISO
-            taskItems[index].dueTime = slot.startTime
-            taskItems[index].durationMinutes = slot.durationMinutes
-            taskItems[index].timeZone = calendar.timeZone.identifier
+        let request = UpdateTaskItemRequest(
+            id: task.id, dueDate: slot.dateISO, dueTime: slot.startTime,
+            durationMinutes: slot.durationMinutes, timeZone: calendar.timeZone.identifier
+        )
+        let success = await updateTask(request) { row in
+            row.dueDate = slot.dateISO
+            row.dueTime = slot.startTime
+            row.durationMinutes = slot.durationMinutes
+            row.timeZone = calendar.timeZone.identifier
         }
-
-        do {
-            let response: PlanTaskItemResponse = try await client.patch(
-                CookieAPIEndpoints.taskItems,
-                body: UpdateTaskItemRequest(
-                    id: task.id,
-                    dueDate: slot.dateISO,
-                    dueTime: slot.startTime,
-                    durationMinutes: slot.durationMinutes,
-                    timeZone: calendar.timeZone.identifier
-                ),
-                encoder: .cookieCamelCase(),
-                decoder: .cookieCamelCase()
-            )
-            if let index = taskItems.firstIndex(where: { $0.id == task.id }) {
-                taskItems[index] = response.item
-            }
-            return slot
-        } catch let error as APIError {
-            taskItems = snapshot
-            actionError = error.userMessage
-            return nil
-        } catch {
-            taskItems = snapshot
-            actionError = "Couldn’t schedule that task. Try again."
-            return nil
-        }
+        return success ? slot : nil
     }
 
     public func createTask(
@@ -382,6 +416,7 @@ public final class PlanStore {
             timeZone: dueTime != nil ? calendar.timeZone.identifier : nil
         )
 
+        let session = sessionID
         do {
             let response: PlanTaskItemResponse = try await client.post(
                 CookieAPIEndpoints.taskItems,
@@ -389,12 +424,17 @@ public final class PlanStore {
                 encoder: .cookieCamelCase(),
                 decoder: .cookieCamelCase()
             )
+            guard session == sessionID else { return false }
+            taskItems.removeAll { $0.id == response.item.id }
             taskItems.append(response.item)
+            rebuildProjects()
             return true
         } catch let error as APIError {
+            guard session == sessionID else { return false }
             actionError = error.userMessage
             return false
         } catch {
+            guard session == sessionID else { return false }
             actionError = "Couldn’t add that task. Try again."
             return false
         }
@@ -404,6 +444,7 @@ public final class PlanStore {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
+        let session = sessionID
         do {
             let response: TaskProjectResponse = try await client.post(
                 CookieAPIEndpoints.projects,
@@ -411,41 +452,38 @@ public final class PlanStore {
                 encoder: .cookieCamelCase(),
                 decoder: .cookieCamelCase()
             )
+            guard session == sessionID else { return false }
+            projects.removeAll { $0.id == response.project.id }
             projects.append(response.project)
+            rebuildProjects()
             expandedProjectIDs.insert(response.project.id)
             return true
         } catch let error as APIError {
+            guard session == sessionID else { return false }
             actionError = error.userMessage
             return false
         } catch {
+            guard session == sessionID else { return false }
             actionError = "Couldn’t create that project. Try again."
             return false
         }
     }
 
     public func resetForSignOut() {
+        sessionID = UUID()
+        refreshID = UUID()
         phase = .idle
         projects = []
         taskItems = []
         weekEvents = []
+        projectSections = []
+        pendingTaskIDs.removeAll()
+        calendarThrough = nil
+        needsRefresh = false
         expandedProjectIDs.removeAll()
         expandedTaskIDs.removeAll()
         actionError = nil
         selectedDayISO = CalendarDayFormat.isoDate(now(), calendar: calendar)
-    }
-
-    private func buildProjectNode(for project: TaskProject) -> ProjectNode {
-        let projectTasks = taskItems
-            .filter { $0.projectId == project.id && $0.parentId == nil }
-            .sorted { $0.position < $1.position }
-        let parentIDs = Set(projectTasks.map(\.id))
-        var subtasks: [String: [PlanTaskItem]] = [:]
-        for item in taskItems {
-            if let parentId = item.parentId, parentIDs.contains(parentId) {
-                subtasks[parentId, default: []].append(item)
-            }
-        }
-        return ProjectNode(project: project, tasks: projectTasks, subtasksByParentID: subtasks)
     }
 
     private func startOfMondayWeek(for date: Date) -> Date {

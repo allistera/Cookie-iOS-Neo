@@ -20,13 +20,16 @@ public final class TodayStore {
     public private(set) var pausedAt: Date?
     public var actionError: String?
 
+    private var sessionID = UUID()
+    private var refreshID = UUID()
     private let client: any MailNetworking
     private let defaults: UserDefaults
     private let pauseDefaultsKey = "cookie.inboxPause.pausedAt"
     private let now: @Sendable () -> Date
     private let calendar: Calendar
     private var dismissedCodeIDs: Set<String> = []
-    private var completedItemIDs: Set<String> = []
+    private var pendingCompletions: Set<String> = []
+    private var needsRefresh = false
 
     public init(
         client: any MailNetworking,
@@ -55,16 +58,7 @@ public final class TodayStore {
         liveCodes.filter { !dismissedCodeIDs.contains($0.id) }
     }
 
-    public var nextEvent: CalendarEvent? {
-        let current = now()
-        return todayEvents
-            .filter { !$0.allDay }
-            .sorted { ($0.start ?? "99:99") < ($1.start ?? "99:99") }
-            .first { event in
-                guard let end = event.endDate(calendar: calendar) else { return false }
-                return end > current
-            }
-    }
+    public var nextEvent: CalendarEvent? { nextEvent(at: now()) }
 
     public var availabilityHeading: String {
         availabilityHeading(at: now())
@@ -101,9 +95,10 @@ public final class TodayStore {
         var items: [TodayAttentionItem] = []
         var seenMessageIDs: Set<String> = []
 
-        for task in tasks where !completedItemIDs.contains("task:\(task.id)") {
+        for task in tasks where !pendingCompletions.contains("task:\(task.id)") {
             let due = CalendarDayFormat.dueLabel(for: task.dueDate, relativeTo: current, calendar: calendar)
-            let subtitle = [task.description, task.messageSubject]
+            let subtitle =
+                [task.description, task.messageSubject]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty } ?? ""
             if let messageId = task.messageId {
@@ -122,22 +117,22 @@ public final class TodayStore {
             )
         }
 
-        if !isPaused {
-            for mail in liveMail where !seenMessageIDs.contains(mail.id)
-                && !completedItemIDs.contains("mail:\(mail.id)")
-            {
-                items.append(
-                    TodayAttentionItem(
-                        id: "mail:\(mail.id)",
-                        title: mail.displaySubject,
-                        subtitle: mail.previewText.isEmpty ? mail.senderName : mail.previewText,
-                        dueText: nil,
-                        isUrgent: mail.reason == "follow_up",
-                        messageID: mail.id,
-                        sourceKind: .mail(messageID: mail.id)
-                    )
+        for mail in liveMail
+        where !seenMessageIDs.contains(mail.id)
+            && (pausedAt.map { mail.sentAt <= $0 } ?? true)
+            && !pendingCompletions.contains("mail:\(mail.id)")
+        {
+            items.append(
+                TodayAttentionItem(
+                    id: "mail:\(mail.id)",
+                    title: mail.displaySubject,
+                    subtitle: mail.previewText.isEmpty ? mail.senderName : mail.previewText,
+                    dueText: nil,
+                    isUrgent: mail.reason == "follow_up",
+                    messageID: mail.id,
+                    sourceKind: .mail(messageID: mail.id)
                 )
-            }
+            )
         }
 
         return items
@@ -157,13 +152,17 @@ public final class TodayStore {
         attentionItems.first { $0.messageID == messageID }
     }
 
+    public func invalidate() { needsRefresh = true }
+
     public func loadIfNeeded() async {
-        if phase == .idle {
+        if phase == .idle || needsRefresh {
             await refresh()
         }
     }
 
     public func refresh() async {
+        let request = UUID()
+        refreshID = request
         if phase == .idle {
             phase = .loading
         }
@@ -171,34 +170,34 @@ public final class TodayStore {
         let todayISO = CalendarDayFormat.isoDate(now(), calendar: calendar)
         let tz = calendar.timeZone.identifier
 
-        async let pauseSync: Void = fetchPauseStateBestEffort()
+        needsRefresh = false
         async let eventsFetch: [CalendarEvent]? = fetchEventsBestEffort(date: todayISO, timeZone: tz)
 
         do {
             let payload: TodayPayload = try await client.get(CookieAPIEndpoints.todayTasks(date: todayISO))
+            let events = await eventsFetch
+            try Task.checkCancellation()
+            guard request == refreshID else { return }
             tasks = payload.tasks
             liveCodes = payload.live.codes
             liveMail = payload.live.mail
-            if let events = await eventsFetch {
+            if let events {
                 todayEvents = events
             }
-            _ = await pauseSync
             phase = .loaded
         } catch is CancellationError {
-            _ = await eventsFetch
-            _ = await pauseSync
+            guard request == refreshID else { return }
+            if phase == .loading { phase = .idle }
             return
         } catch let error as APIError where error.isOffline {
-            _ = await eventsFetch
-            _ = await pauseSync
+            guard request == refreshID else { return }
             if tasks.isEmpty && todayEvents.isEmpty {
                 phase = .offline
             } else {
                 phase = .loaded
             }
         } catch let error as APIError {
-            _ = await eventsFetch
-            _ = await pauseSync
+            guard request == refreshID else { return }
             if tasks.isEmpty && todayEvents.isEmpty {
                 phase = .failed(error.userMessage)
             } else {
@@ -206,8 +205,7 @@ public final class TodayStore {
                 phase = .loaded
             }
         } catch {
-            _ = await eventsFetch
-            _ = await pauseSync
+            guard request == refreshID else { return }
             if tasks.isEmpty && todayEvents.isEmpty {
                 phase = .failed(APIError.transport.userMessage)
             } else {
@@ -218,7 +216,9 @@ public final class TodayStore {
     }
 
     public func complete(_ item: TodayAttentionItem) async -> Bool {
-        completedItemIDs.insert(item.id)
+        guard pendingCompletions.insert(item.id).inserted else { return false }
+        let session = sessionID
+        defer { if session == sessionID { pendingCompletions.remove(item.id) } }
         let todayISO = CalendarDayFormat.isoDate(now(), calendar: calendar)
 
         do {
@@ -228,21 +228,23 @@ public final class TodayStore {
                     CookieAPIEndpoints.tasks,
                     body: CompleteTaskRequest(id: taskID, today: todayISO)
                 )
+                guard session == sessionID else { return false }
                 tasks.removeAll { $0.id == taskID }
             case .mail(let messageID):
                 let _: EmptyResponse = try await client.patch(
                     CookieAPIEndpoints.messages,
                     body: MessagePatchRequest(id: messageID, isArchived: true)
                 )
+                guard session == sessionID else { return false }
                 liveMail.removeAll { $0.id == messageID }
             }
             return true
         } catch let error as APIError {
-            completedItemIDs.remove(item.id)
+            guard session == sessionID else { return false }
             actionError = error.userMessage
             return false
         } catch {
-            completedItemIDs.remove(item.id)
+            guard session == sessionID else { return false }
             actionError = "Couldn’t complete that item. Try again."
             return false
         }
@@ -261,21 +263,7 @@ public final class TodayStore {
         pausedAt = nextPause
         persistPauseLocally(nextPause)
 
-        do {
-            let _: InboxPauseResponse = try await client.put(
-                CookieAPIEndpoints.inboxPause,
-                body: InboxPauseUpdateRequest(pausedAt: nextPause)
-            )
-        } catch let error as APIError where error == .server(status: 404) {
-            // Endpoint not yet deployed on Worker; keep local pause intact.
-            return
-        } catch is CancellationError {
-            return
-        } catch {
-            // Offline or transient sync error: keep local pause state so the user
-            // stays protected, and re-sync on next refresh.
-            return
-        }
+        if nextPause == nil { await refresh() }
     }
 
     public func removeLocallyByMessageID(_ messageID: String) {
@@ -284,13 +272,16 @@ public final class TodayStore {
     }
 
     public func resetForSignOut() {
+        sessionID = UUID()
+        refreshID = UUID()
         phase = .idle
         tasks = []
         liveCodes = []
         liveMail = []
         todayEvents = []
         dismissedCodeIDs.removeAll()
-        completedItemIDs.removeAll()
+        pendingCompletions.removeAll()
+        needsRefresh = false
         actionError = nil
         clearLocalPauseOnSignOut()
     }
@@ -298,16 +289,6 @@ public final class TodayStore {
     public func clearLocalPauseOnSignOut() {
         pausedAt = nil
         defaults.removeObject(forKey: pauseDefaultsKey)
-    }
-
-    private func fetchPauseStateBestEffort() async {
-        do {
-            let response: InboxPauseResponse = try await client.get(CookieAPIEndpoints.inboxPause)
-            pausedAt = response.pausedAt
-            persistPauseLocally(response.pausedAt)
-        } catch {
-            return
-        }
     }
 
     private func fetchEventsBestEffort(date: String, timeZone: String) async -> [CalendarEvent]? {

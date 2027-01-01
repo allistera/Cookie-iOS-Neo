@@ -373,7 +373,7 @@ struct TodayView: View {
         HStack(alignment: .top, spacing: 10) {
             Button {
                 Task {
-                    if await todayStore.complete(item), let messageID = item.messageID {
+                    if await todayStore.complete(item), case .mail(let messageID) = item.sourceKind {
                         mailStore.removeLocally(id: messageID)
                     }
                 }
@@ -492,13 +492,15 @@ struct TodayView: View {
                 return existing
             }
         }
+        let live = todayStore.liveMail.first { $0.id == messageID }
+        let task = todayStore.tasks.first { $0.messageId == messageID }
         return EmailSummary(
             id: messageID,
-            fromName: nil,
-            fromAddress: "",
-            subject: item.title,
+            fromName: live?.fromName,
+            fromAddress: live?.fromAddress ?? task?.replyTo ?? "",
+            subject: live?.subject ?? task?.messageSubject ?? item.title,
             snippet: item.subtitle,
-            sentAt: Date(),
+            sentAt: live?.sentAt ?? .distantPast,
             isUnread: false
         )
     }

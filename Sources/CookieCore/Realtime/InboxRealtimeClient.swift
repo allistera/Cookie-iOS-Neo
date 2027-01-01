@@ -13,6 +13,8 @@ public actor InboxRealtimeClient {
     private let onInboxChanged: @Sendable () async -> Void
     private let debounceNanoseconds: UInt64
     private var runTask: Task<Void, Never>?
+    private var needsRefresh = false
+    private var socket: URLSessionWebSocketTask?
     private var notifyTask: Task<Void, Never>?
 
     public init(
@@ -35,20 +37,27 @@ public actor InboxRealtimeClient {
     public func stop() {
         runTask?.cancel()
         runTask = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        needsRefresh = false
         notifyTask?.cancel()
         notifyTask = nil
     }
 
     private func scheduleCoalescedRefresh() {
-        notifyTask?.cancel()
-        let delay = debounceNanoseconds
-        let handler = onInboxChanged
+        needsRefresh = true
+        guard notifyTask == nil else { return }
         notifyTask = Task {
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: delay)
+            while needsRefresh {
+                do {
+                    try await Task.sleep(nanoseconds: debounceNanoseconds)
+                } catch { return }
+                guard !Task.isCancelled else { return }
+                needsRefresh = false
+                await onInboxChanged()
+                guard !Task.isCancelled else { return }
             }
-            guard !Task.isCancelled else { return }
-            await handler()
+            notifyTask = nil
         }
     }
 
@@ -63,15 +72,21 @@ public actor InboxRealtimeClient {
                 guard let url = CookieAPIEndpoints.webSocket(ticket: ticketResponse.ticket).url else {
                     return
                 }
+                try Task.checkCancellation()
                 let socket = APIClient.session.webSocketTask(with: url)
+                self.socket = socket
+                defer {
+                    socket.cancel(with: .normalClosure, reason: nil)
+                    if self.socket === socket { self.socket = nil }
+                }
                 socket.resume()
                 backoffSeconds = 2
 
                 while !Task.isCancelled {
                     _ = try await socket.receive()
+                    try Task.checkCancellation()
                     scheduleCoalescedRefresh()
                 }
-                socket.cancel(with: .normalClosure, reason: nil)
             } catch is CancellationError {
                 return
             } catch {
