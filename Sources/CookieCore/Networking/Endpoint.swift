@@ -141,12 +141,15 @@ public enum CookieAPIEndpoints {
         )
     }
 
-    public static func webSocket(ticket: String) -> Endpoint {
+    public static func webSocket(user: String, ticket: String) -> Endpoint {
         Endpoint(
             scheme: "wss",
             host: notificationsHost,
             path: "/ws",
-            queryItems: [URLQueryItem(name: "ticket", value: ticket)]
+            queryItems: [
+                URLQueryItem(name: "user", value: user),
+                URLQueryItem(name: "ticket", value: ticket),
+            ]
         )
     }
 }

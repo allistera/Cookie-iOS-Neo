@@ -2,6 +2,7 @@ import Foundation
 
 private struct WebSocketTicketResponse: Decodable, Sendable {
     let ticket: String
+    let userId: String
 }
 
 /// Content-free WebSocket listener against Cookie's `InboxHub` Durable Object so
@@ -69,7 +70,10 @@ public actor InboxRealtimeClient {
                     CookieAPIEndpoints.wsTicket,
                     body: EmptyBody()
                 )
-                guard let url = CookieAPIEndpoints.webSocket(ticket: ticketResponse.ticket).url else {
+                guard let url = CookieAPIEndpoints.webSocket(
+                    user: ticketResponse.userId,
+                    ticket: ticketResponse.ticket
+                ).url else {
                     return
                 }
                 try Task.checkCancellation()
