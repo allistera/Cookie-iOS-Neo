@@ -84,7 +84,7 @@ public final class ReplyComposerStore {
         switch mode {
         case .reply(let email):
             self.to = existingDraft?.to ?? email.fromAddress
-            self.subject = existingDraft?.subject ?? email.displaySubject
+            self.subject = existingDraft?.subject ?? Self.replySubject(for: email.displaySubject)
         case .compose:
             self.to = existingDraft?.to ?? ""
             self.subject = existingDraft?.subject ?? ""
@@ -93,6 +93,10 @@ public final class ReplyComposerStore {
         self.isAIGenerated = existingDraft?.isAiGenerated ?? false
         if existingDraft != nil { self.loadState = .loadingDraft }
         self.lastSavedSnapshot = currentSnapshot
+    }
+
+    static func replySubject(for subject: String) -> String {
+        subject.lowercased().hasPrefix("re:") ? subject : "Re: \(subject)"
     }
 
     public var navigationTitle: String {

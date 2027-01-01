@@ -160,20 +160,40 @@ struct MailAndSearchStoreTests {
             sentAt: ISO8601Date.parse("2026-12-28T08:00:00Z")!,
             isUnread: false
         )
-        await client.setEmails([todayNewsletter, yesterdayNewsletter], for: .feed)
+        let sentToday = EmailSummary(
+            id: "n-sent",
+            fromName: "Allister",
+            fromAddress: "allister@example.com",
+            subject: "Today's sent newsletter",
+            snippet: "Outbound",
+            sentAt: ISO8601Date.parse("2026-12-29T09:00:00Z")!,
+            isUnread: false,
+            isSent: true
+        )
+        let archivedToday = EmailSummary(
+            id: "n-done",
+            fromName: "Swift Weekly",
+            fromAddress: "news@swift.example",
+            subject: "Today's issue after Done",
+            snippet: "Still readable",
+            sentAt: ISO8601Date.parse("2026-12-29T07:00:00Z")!,
+            isUnread: false,
+            isArchived: true
+        )
+        await client.setEmails([todayNewsletter, yesterdayNewsletter, sentToday, archivedToday], for: .feed)
 
         let store = MailStore(client: client, cache: cache, now: { fixedNow })
         store.selectedSegment = .feed
         await store.refresh(segment: .feed)
 
-        #expect(store.currentEmails.map(\.id) == ["n-today"])
+        #expect(store.currentEmails.map(\.id) == ["n-today", "n-done"])
         #expect(store.currentPhase == .loaded)
 
         // Go offline and verify cached data still renders in offline mode.
         await client.setFail(.offline)
         await store.refresh(segment: .feed)
         #expect(store.currentPhase == .offline(hasCachedData: true))
-        #expect(store.currentEmails.map(\.id) == ["n-today"])
+        #expect(store.currentEmails.map(\.id) == ["n-today", "n-done"])
 
         await cache.clearAll()
     }
