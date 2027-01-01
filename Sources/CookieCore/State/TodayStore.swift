@@ -23,6 +23,7 @@ public final class TodayStore {
     private var sessionID = UUID()
     private var refreshID = UUID()
     private let client: any MailNetworking
+    private let cache: (any MailCaching)?
     private let defaults: UserDefaults
     private let pauseDefaultsKey = "cookie.inboxPause.pausedAt"
     private let now: @Sendable () -> Date
@@ -38,11 +39,13 @@ public final class TodayStore {
 
     public init(
         client: any MailNetworking,
+        cache: (any MailCaching)? = nil,
         defaults: UserDefaults = .standard,
         now: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current
     ) {
         self.client = client
+        self.cache = cache
         self.defaults = defaults
         self.now = now
         self.calendar = calendar
@@ -247,6 +250,7 @@ public final class TodayStore {
                 )
                 guard session == sessionID else { return false }
                 liveMail.removeAll { $0.id == messageID }
+                await cache?.updateEmailState(id: messageID, isUnread: nil, removeFromAllSegments: true)
             }
             return true
         } catch let error as APIError {
@@ -260,12 +264,26 @@ public final class TodayStore {
         }
     }
 
-    public func dismissCode(_ code: LiveOTPCode) async {
-        dismissedCodeIDs.insert(code.id)
-        let _: EmptyResponse? = try? await client.patch(
-            CookieAPIEndpoints.messages,
-            body: MessagePatchRequest(id: code.messageId, isUnread: false, isArchived: true)
-        )
+    public func dismissCode(_ code: LiveOTPCode) async -> Bool {
+        let session = sessionID
+        do {
+            let _: EmptyResponse = try await client.patch(
+                CookieAPIEndpoints.messages,
+                body: MessagePatchRequest(id: code.messageId, isUnread: false, isArchived: true)
+            )
+            guard session == sessionID else { return false }
+            dismissedCodeIDs.insert(code.id)
+            await cache?.updateEmailState(id: code.messageId, isUnread: false, removeFromAllSegments: true)
+            return true
+        } catch let error as APIError {
+            guard session == sessionID else { return false }
+            actionError = error.userMessage
+            return false
+        } catch {
+            guard session == sessionID else { return false }
+            actionError = "Couldn’t dismiss that code. Try again."
+            return false
+        }
     }
 
     public func togglePause() async {

@@ -35,7 +35,7 @@ final class AppEnvironment {
         self.session = session
         self.cache = cache
         self.client = client
-        let todayStore = TodayStore(client: client, defaults: defaults)
+        let todayStore = TodayStore(client: client, cache: cache, defaults: defaults)
         let mailStore = MailStore(client: client, cache: cache, pauseDate: { todayStore.pausedAt })
         let planStore = PlanStore(client: client)
         self.mailStore = mailStore

@@ -10,13 +10,30 @@ public enum CalendarDayFormat {
     }
 
     public static func parseISODate(_ value: String, calendar: Calendar = .current) -> Date? {
-        let parts = value.split(separator: "-")
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let datePart: String
+        if trimmed.count >= 10 {
+            let prefix = String(trimmed.prefix(10))
+            datePart = isISODatePrefix(prefix) ? prefix : trimmed
+        } else {
+            datePart = trimmed
+        }
+        let parts = datePart.split(separator: "-")
         guard parts.count == 3,
             let year = Int(parts[0]),
             let month = Int(parts[1]),
             let day = Int(parts[2])
         else { return nil }
         return calendar.date(from: DateComponents(year: year, month: month, day: day))
+    }
+
+    private static func isISODatePrefix(_ value: String) -> Bool {
+        guard value.count == 10 else { return false }
+        let characters = Array(value)
+        guard characters[4] == "-", characters[7] == "-" else { return false }
+        return characters.enumerated().allSatisfy { index, character in
+            index == 4 || index == 7 || character.isNumber
+        }
     }
 
     public static func dueLabel(
@@ -140,15 +157,29 @@ public struct LiveOTPCode: Codable, Hashable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case messageId, code, sender, subject, sentAt
+        case fromName, receivedAt
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         messageId = try container.decode(String.self, forKey: .messageId)
         code = try container.decode(String.self, forKey: .code)
-        sender = try container.decodeIfPresent(String.self, forKey: .sender)
+        sender =
+            try container.decodeIfPresent(String.self, forKey: .fromName)
+            ?? container.decodeIfPresent(String.self, forKey: .sender)
         subject = try container.decodeIfPresent(String.self, forKey: .subject)
-        sentAt = try? container.decodeIfPresent(Date.self, forKey: .sentAt)
+        sentAt =
+            (try? container.decodeIfPresent(Date.self, forKey: .receivedAt))
+            ?? (try? container.decodeIfPresent(Date.self, forKey: .sentAt))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(messageId, forKey: .messageId)
+        try container.encode(code, forKey: .code)
+        try container.encodeIfPresent(sender, forKey: .fromName)
+        try container.encodeIfPresent(subject, forKey: .subject)
+        try container.encodeIfPresent(sentAt, forKey: .receivedAt)
     }
 }
 
