@@ -215,7 +215,7 @@ public struct APIClient: MailNetworking, Sendable {
         decoder: JSONDecoder = .cookieAPI()
     ) async throws -> Response {
         let boundary = "CookieBoundary-\(UUID().uuidString)"
-        let safeFilename = filename.replacingOccurrences(of: "\"", with: "")
+        let safeFilename = Self.sanitizedMultipartFilename(filename)
         var body = Data()
 
         for (key, value) in extraFields.sorted(by: { $0.key < $1.key }) {
@@ -250,6 +250,22 @@ public struct APIClient: MailNetworking, Sendable {
             contentType: "multipart/form-data; boundary=\(boundary)",
             decoder: decoder
         )
+    }
+
+    /// Quoted `filename` values cannot carry quotes, CR, LF, or other
+    /// characters that would break the Content-Disposition header.
+    public static func sanitizedMultipartFilename(_ filename: String) -> String {
+        let stripped = filename.unicodeScalars.filter { scalar in
+            if scalar == "\"" || scalar == "\\" || scalar == ";" || scalar == "/" {
+                return false
+            }
+            if CharacterSet.controlCharacters.contains(scalar) { return false }
+            if scalar == "\u{2028}" || scalar == "\u{2029}" { return false }
+            return true
+        }
+        let cleaned = String(String.UnicodeScalarView(stripped))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "file" : cleaned
     }
 
     private func request<Response: Decodable & Sendable>(

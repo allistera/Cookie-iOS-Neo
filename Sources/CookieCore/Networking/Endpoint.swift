@@ -58,7 +58,29 @@ public enum CookieAPIEndpoints {
     )
     public static let projects = Endpoint(host: tasksHost, path: "/projects")
     public static let documents = Endpoint(host: tasksHost, path: "/documents")
+    public static let documentsMeta = Endpoint(
+        host: tasksHost,
+        path: "/documents",
+        queryItems: [URLQueryItem(name: "view", value: "meta")]
+    )
     public static let files = Endpoint(host: tasksHost, path: "/files", timeoutInterval: 120)
+
+    public static func documentsPage(before cursor: String? = nil) -> Endpoint {
+        var items = [URLQueryItem(name: "view", value: "page")]
+        if let cursor, !cursor.isEmpty {
+            items.append(URLQueryItem(name: "before", value: cursor))
+        }
+        return Endpoint(host: tasksHost, path: "/documents", queryItems: items)
+    }
+
+    public static func files(folder: String) -> Endpoint {
+        Endpoint(
+            host: tasksHost,
+            path: "/files",
+            queryItems: [URLQueryItem(name: "folder", value: folder)],
+            timeoutInterval: 120
+        )
+    }
     public static let automations = Endpoint(host: automationsHost, path: "/automations")
     public static let calendarEventsBase = Endpoint(host: calendarHost, path: "/calendar-events")
 

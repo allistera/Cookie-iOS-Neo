@@ -434,13 +434,30 @@ actor UITestMailClient: MailNetworking {
         }
 
         if endpoint.path == "/documents" {
+            let view = endpoint.queryItems.first { $0.name == "view" }?.value
+            if view == "page" {
+                let data = try snakeEncoder.encode(DocumentsPageResponse(documents: docItems))
+                return try decoder.decode(Response.self, from: data)
+            }
+            if view == "meta" {
+                let data = try snakeEncoder.encode(
+                    DocumentsMetaResponse(folders: docFolders, documents: docItems)
+                )
+                return try decoder.decode(Response.self, from: data)
+            }
             let data = try snakeEncoder.encode(DocumentsWorkspaceResponse(folders: docFolders, documents: docItems))
             return try decoder.decode(Response.self, from: data)
         }
 
         if endpoint.path == "/files" {
             let folder = endpoint.queryItems.first { $0.name == "folder" }?.value
-            let listing = FilesListResponse(files: docFiles.filter { $0.folderId == folder })
+            let listingFiles: [SavedFile]
+            if folder == nil || folder == "root" {
+                listingFiles = docFiles.filter { $0.folderId == nil }
+            } else {
+                listingFiles = docFiles.filter { $0.folderId == folder }
+            }
+            let listing = FilesListResponse(files: listingFiles)
             let data = try JSONEncoder.cookieAPI().encode(listing)
             return try decoder.decode(Response.self, from: data)
         }

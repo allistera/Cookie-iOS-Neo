@@ -17,6 +17,7 @@ public final class PlanStore {
     public private(set) var phase: Phase = .idle
     public private(set) var projects: [TaskProject] = []
     public private(set) var taskItems: [PlanTaskItem] = []
+    public private(set) var taskItemsComplete = true
     public private(set) var weekEvents: [CalendarEvent] = []
     public var expandedProjectIDs: Set<String> = []
     public var expandedTaskIDs: Set<String> = []
@@ -237,6 +238,7 @@ public final class PlanStore {
             guard request == refreshID else { return }
             projects = projectsResponse.projects
             taskItems = itemsResponse.items
+            taskItemsComplete = itemsResponse.isComplete
             weekEvents = eventsResponse.events
             if !eventsResponse.truncated && eventsResponse.googleError == nil {
                 calendarThrough = toISO
@@ -328,6 +330,7 @@ public final class PlanStore {
     /// Finds the earliest open working-hours slot (09:00–17:30) over the next
     /// 7 days that doesn't collide with existing calendar events or timed tasks.
     public func findNextAvailableSlot(for task: PlanTaskItem) -> ScheduledSlot? {
+        guard taskItemsComplete else { return nil }
         let duration = max(task.durationMinutes ?? 30, 15)
         let current = now()
         let todayISO = CalendarDayFormat.isoDate(current, calendar: calendar)
@@ -373,6 +376,10 @@ public final class PlanStore {
     }
 
     public func scheduleWithFoundTime(_ task: PlanTaskItem) async -> ScheduledSlot? {
+        guard taskItemsComplete else {
+            actionError = "The full task list isn’t available. Refresh Plan before scheduling."
+            return nil
+        }
         guard let end = calendar.date(byAdding: .day, value: 6, to: now()),
             let calendarThrough, CalendarDayFormat.isoDate(end, calendar: calendar) <= calendarThrough
         else {
@@ -475,6 +482,7 @@ public final class PlanStore {
         phase = .idle
         projects = []
         taskItems = []
+        taskItemsComplete = true
         weekEvents = []
         projectSections = []
         pendingTaskIDs.removeAll()

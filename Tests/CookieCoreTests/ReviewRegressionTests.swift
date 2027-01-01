@@ -473,7 +473,10 @@ struct ReviewRegressionTests {
                       {"id":"y","kind":"mail_received","at":"2026-12-30T18:00:00Z","title":"Weekly newsletter"}]}
             """#)
         let current = instant
-        let store = CatchUpStore(client: server.client, now: { current }, calendar: utc)
+        let suite = "com.cookie.tests.catchup.leave.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CatchUpStore(client: server.client, defaults: defaults, now: { current }, calendar: utc)
         await store.load()
         guard case .loaded(let report) = store.phase else {
             Issue.record("Catch up failed to load")

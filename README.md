@@ -33,7 +33,7 @@ Native SwiftUI iPhone app for Cookie, targeting **iOS 27.0** with system-drawn L
 ### Phase 5 — Automations & Documents
 - **Full 5-tab `TabView`**: `Today`, `Mail`, `Plan`, `Automations`, plus detached `Search` (`Tab(role: .search)`).
 - **Automations**: Running count, native `SwitchOn`-tinted `Toggle` switches (`PATCH /automations`), and `"Add another in your own words"` natural-language creation card (`POST /automations`).
-- **Documents** lists files at the root and in folders alongside documents. Scans are written one page at a time. Uploads accept files and scans up to 25 MiB. Pasting a link creates a document with `POST /documents` and saves the URL with `PATCH /documents`. Retrying the same link, title and folder in this session reuses the document if the second request failed.
+- **Documents** loads folders with `GET /documents?view=meta` and document pages with `GET /documents?view=page`. Root files and the selected folder load with the list; other folders load when that folder is needed. A files response with `truncated: true`, or 500 files and no flag, is treated as incomplete. Scans are written one page at a time. Uploads accept files and scans up to 25 MiB. Pasting a link creates a document with `POST /documents` and saves the URL with `PATCH /documents`. Retrying the same link, title and folder in this session reuses the document if the second request failed.
 - **Search**: Full **Create** (`Email`, `Task`, `Document`, `Automation`) and **Go to** (`Catch up`, `Projects`, `Documents`, `Needs you`, `Feed`, `Paper trail`) shortcuts alongside live & offline mail search.
 
 ## Running Tests

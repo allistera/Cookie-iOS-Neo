@@ -14,6 +14,7 @@ private actor StubTodayNetwork: MailNetworking {
     var completedTaskIDs: [String] = []
     var putCount = 0
     var failWith: APIError?
+    var requestedURLs: [URL] = []
 
     func configure(
         tasks: TodayPayload,
@@ -34,6 +35,7 @@ private actor StubTodayNetwork: MailNetworking {
         decoder: JSONDecoder
     ) async throws -> Response {
         if let failWith { throw failWith }
+        if let url = endpoint.url { requestedURLs.append(url) }
         if endpoint.path == "/tasks" {
             let data = try JSONEncoder.cookieAPI().encode(tasksPayload)
             return try decoder.decode(Response.self, from: data)
@@ -218,7 +220,10 @@ struct TodayAndCatchUpTests {
             timeline: [decision, meeting]
         )
 
-        let catchUp = CatchUpStore(client: client, now: { now }, calendar: utc)
+        let suite = "com.cookie.tests.catchup.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catchUp = CatchUpStore(client: client, defaults: defaults, now: { now }, calendar: utc)
         await catchUp.load(openAttentionItems: [
             TodayAttentionItem(
                 id: "task:1",
@@ -240,5 +245,47 @@ struct TodayAndCatchUpTests {
         #expect(report.actionItems.count == 1)
         #expect(report.decisionsMade.map(\.title) == ["The change freeze will end on 5 January"])
         #expect(report.meetingsChanged.map(\.title) == ["Weekly platform review is cancelled"])
+    }
+
+    @Test("Catch up while away looks back to the last visit, capped at 30 days")
+    @MainActor
+    func catchUpLooksBackToLastVisit() async {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601Date.parse("2026-12-29T10:00:00Z")!
+        let lastVisit = ISO8601Date.parse("2026-12-19T08:00:00Z")!
+
+        let suite = "com.cookie.tests.catchup.lookback.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ISO8601Date.format(lastVisit), forKey: "cookie.catchUp.lastVisitAt")
+        defaults.set(ISO8601Date.format(lastVisit), forKey: "cookie.catchUp.lastSuccessfulAt")
+
+        let client = StubTodayNetwork()
+        await client.configure(tasks: TodayPayload(), events: [], timeline: [])
+
+        let catchUp = CatchUpStore(client: client, defaults: defaults, now: { now }, calendar: utc)
+        await catchUp.load()
+
+        let urls = await client.requestedURLs
+        let calendarURL = urls.first { $0.path == "/calendar-events" }
+        let timelineURL = urls.first { $0.path == "/timeline" }
+        #expect(calendarURL?.query?.contains("from=2026-12-19") == true)
+        #expect(timelineURL?.query?.contains("from=2026-12-19") == true)
+
+        let staleSuite = "com.cookie.tests.catchup.cap.\(UUID().uuidString)"
+        let staleDefaults = UserDefaults(suiteName: staleSuite)!
+        defer { staleDefaults.removePersistentDomain(forName: staleSuite) }
+        let ancient = ISO8601Date.parse("2026-10-01T08:00:00Z")!
+        staleDefaults.set(ISO8601Date.format(ancient), forKey: "cookie.catchUp.lastVisitAt")
+
+        let staleClient = StubTodayNetwork()
+        await staleClient.configure(tasks: TodayPayload(), events: [], timeline: [])
+        let staleCatchUp = CatchUpStore(
+            client: staleClient, defaults: staleDefaults, now: { now }, calendar: utc)
+        await staleCatchUp.load()
+        let staleURLs = await staleClient.requestedURLs
+        #expect(staleURLs.contains { $0.query?.contains("from=2026-11-29") == true })
+        #expect(staleURLs.contains { $0.query?.contains("from=2026-10-01") == true } == false)
     }
 }
