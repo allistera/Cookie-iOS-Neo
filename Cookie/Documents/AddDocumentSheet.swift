@@ -187,6 +187,7 @@ struct AddDocumentSheet: View {
                 ForEach(documentsStore.folders) { folder in
                     Button {
                         documentsStore.selectedFolderID = folder.id
+                        Task { await documentsStore.loadFiles(in: folder.id) }
                     } label: {
                         if folder.id == documentsStore.selectedFolderID {
                             Label(folder.title, systemImage: "checkmark")

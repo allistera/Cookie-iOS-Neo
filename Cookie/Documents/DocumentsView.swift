@@ -106,7 +106,11 @@ struct DocumentsView: View {
         case .loaded:
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("\(documentsStore.rows.count) saved")
+                    Text(
+                        documentsStore.listComplete
+                            ? "\(documentsStore.rows.count) saved"
+                            : "\(documentsStore.rows.count) saved, more available"
+                    )
                         .font(.subheadline)
                         .foregroundStyle(CookieColor.secondaryText)
                         .accessibilityIdentifier("documents-saved-count")

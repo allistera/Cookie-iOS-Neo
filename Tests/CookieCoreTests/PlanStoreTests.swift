@@ -11,11 +11,18 @@ private actor StubPlanNetwork: MailNetworking {
     var items: [PlanTaskItem] = []
     var events: [CalendarEvent] = []
     var patchedUpdates: [UpdateTaskItemRequest] = []
+    var truncated: Bool?
+    var omitTruncated = true
 
     func configure(projects: [TaskProject], items: [PlanTaskItem], events: [CalendarEvent]) {
         self.projects = projects
         self.items = items
         self.events = events
+    }
+
+    func setTruncated(_ truncated: Bool?, omit: Bool) {
+        self.truncated = truncated
+        self.omitTruncated = omit
     }
 
     func get<Response: Decodable & Sendable>(
@@ -28,7 +35,11 @@ private actor StubPlanNetwork: MailNetworking {
             return try decoder.decode(Response.self, from: data)
         }
         if endpoint.path == "/task-items" {
-            let data = try camel.encode(PlanTaskItemsResponse(items: items))
+            let payload = PlanTaskItemsResponse(
+                items: items,
+                truncated: omitTruncated ? nil : truncated
+            )
+            let data = try camel.encode(payload)
             return try decoder.decode(Response.self, from: data)
         }
         if endpoint.path == "/calendar-events" {
@@ -198,5 +209,39 @@ struct PlanStoreTests {
         let toggled = await store.toggleTaskCompletion(subTask)
         #expect(toggled == true)
         #expect(store.projectSections[0].projects[0].progressLabel == "1 of 2 done")
+    }
+
+    @Test("Plan treats a truncated tree, or 5000 tasks without a flag, as incomplete")
+    @MainActor
+    func truncatedTaskTreeIsIncomplete() async {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601Date.parse("2026-12-29T09:00:00Z")!
+        let task = PlanTaskItem(id: "t-1", content: "Review", dueDate: "2026-12-30")
+
+        let truncatedClient = StubPlanNetwork()
+        await truncatedClient.configure(projects: [], items: [task], events: [])
+        await truncatedClient.setTruncated(true, omit: false)
+        let truncatedStore = PlanStore(client: truncatedClient, now: { now }, calendar: utc)
+        await truncatedStore.refresh()
+        #expect(truncatedStore.taskItemsComplete == false)
+        #expect(truncatedStore.findNextAvailableSlot(for: task) == nil)
+
+        let cappedItems = (0..<PlanTaskItemsResponse.treeTaskCap).map { index in
+            PlanTaskItem(id: "cap-\(index)", content: "Task \(index)")
+        }
+        let cappedClient = StubPlanNetwork()
+        await cappedClient.configure(projects: [], items: cappedItems, events: [])
+        let cappedStore = PlanStore(client: cappedClient, now: { now }, calendar: utc)
+        await cappedStore.refresh()
+        #expect(cappedStore.taskItems.count == PlanTaskItemsResponse.treeTaskCap)
+        #expect(cappedStore.taskItemsComplete == false)
+
+        let completeClient = StubPlanNetwork()
+        await completeClient.configure(projects: [], items: [task], events: [])
+        await completeClient.setTruncated(false, omit: false)
+        let completeStore = PlanStore(client: completeClient, now: { now }, calendar: utc)
+        await completeStore.refresh()
+        #expect(completeStore.taskItemsComplete)
     }
 }

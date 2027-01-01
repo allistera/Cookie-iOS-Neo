@@ -14,6 +14,10 @@ private actor StubAutomationsDocsNetwork: MailNetworking {
     var documents: [DocumentSummary] = []
     var uploadedFilenames: [String] = []
     var uploadedFolders: [String?] = []
+    var requestedEndpoints: [Endpoint] = []
+    var includeDocumentsInMeta = true
+    var filesTruncated: Bool?
+    var filesCapWithoutFlag = false
 
     func configure(
         automations: [AutomationItem],
@@ -25,15 +29,46 @@ private actor StubAutomationsDocsNetwork: MailNetworking {
         self.files = files
     }
 
+    func setDocuments(_ documents: [DocumentSummary]) {
+        self.documents = documents
+    }
+
+    func setIncludeDocumentsInMeta(_ include: Bool) {
+        includeDocumentsInMeta = include
+    }
+
+    func setFilesTruncated(_ truncated: Bool?) {
+        filesTruncated = truncated
+    }
+
+    func setFilesCapWithoutFlag(_ enabled: Bool) {
+        filesCapWithoutFlag = enabled
+    }
+
     func get<Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         decoder: JSONDecoder
     ) async throws -> Response {
+        requestedEndpoints.append(endpoint)
         if endpoint.path == "/automations" {
             let data = try JSONEncoder.cookieCamelCase().encode(AutomationsResponse(automations: automations))
             return try decoder.decode(Response.self, from: data)
         }
         if endpoint.path == "/documents" {
+            let view = endpoint.queryItems.first { $0.name == "view" }?.value
+            if view == "page" {
+                let data = try JSONEncoder.cookieAPI().encode(DocumentsPageResponse(documents: documents))
+                return try decoder.decode(Response.self, from: data)
+            }
+            if view == "meta" {
+                let data = try JSONEncoder.cookieAPI().encode(
+                    DocumentsMetaResponse(
+                        folders: folders,
+                        documents: includeDocumentsInMeta ? documents : nil
+                    )
+                )
+                return try decoder.decode(Response.self, from: data)
+            }
             let data = try JSONEncoder.cookieAPI().encode(
                 DocumentsWorkspaceResponse(folders: folders, documents: documents)
             )
@@ -41,7 +76,19 @@ private actor StubAutomationsDocsNetwork: MailNetworking {
         }
         if endpoint.path == "/files" {
             let folder = endpoint.queryItems.first { $0.name == "folder" }?.value
-            let listing = FilesListResponse(files: files.filter { $0.folderId == folder })
+            let listingFiles: [SavedFile]
+            if folder == nil || folder == "root" {
+                listingFiles = files.filter { $0.folderId == nil }
+            } else {
+                listingFiles = files.filter { $0.folderId == folder }
+            }
+            var listed = listingFiles
+            if filesCapWithoutFlag {
+                listed = (0..<FilesListResponse.folderFileCap).map { index in
+                    SavedFile(id: "cap-\(index)", folderId: folder == "root" ? nil : folder, name: "f-\(index).pdf")
+                }
+            }
+            let listing = FilesListResponse(files: listed, truncated: filesTruncated)
             let data = try JSONEncoder.cookieAPI().encode(listing)
             return try decoder.decode(Response.self, from: data)
         }
@@ -199,9 +246,11 @@ struct AutomationsAndDocumentsTests {
 
         let store = DocumentsStore(client: client)
         await store.refresh()
+        #expect(store.selectedFolderID == "fld-work")
+        #expect(store.files.isEmpty)
+        await store.loadFiles(in: "fld-home")
         #expect(store.rows.count == 1)
         #expect(store.rows[0].metadataLine == "PDF, Home")
-        #expect(store.selectedFolderID == "fld-work")
 
         // Upload scanned PDF into Work folder.
         let uploaded = await store.uploadFile(
@@ -216,6 +265,8 @@ struct AutomationsAndDocumentsTests {
 
         let reopened = DocumentsStore(client: client)
         await reopened.refresh()
+        #expect(Set(reopened.files.compactMap(\.folderId)) == ["fld-work"])
+        await reopened.loadFiles(in: "fld-home")
         #expect(Set(reopened.files.compactMap(\.folderId)) == ["fld-home", "fld-work"])
 
         // Reject unsafe link scheme, accept https link.
@@ -226,5 +277,69 @@ struct AutomationsAndDocumentsTests {
         let saved = await store.saveLink(rawURL: "https://cookie.example/handbook", title: "Team handbook")
         #expect(saved == true)
         #expect(store.rows.count == 3)
+    }
+
+    @Test("Documents refresh uses view=meta and loads files only for root and the selected folder")
+    @MainActor
+    func documentsRefreshIsBoundedAndFolderScoped() async {
+        let client = StubAutomationsDocsNetwork()
+        let work = DocumentFolder(id: "fld-work", title: "Work")
+        let home = DocumentFolder(id: "fld-home", title: "Home")
+        await client.configure(
+            automations: [],
+            folders: [work, home],
+            files: [
+                SavedFile(id: "f-work", folderId: "fld-work", name: "Work notes.pdf"),
+                SavedFile(id: "f-home", folderId: "fld-home", name: "Home notes.pdf"),
+            ]
+        )
+
+        let store = DocumentsStore(client: client)
+        await store.refresh()
+
+        let requests = await client.requestedEndpoints
+        #expect(requests.contains { $0.path == "/documents" && $0.queryItems.contains(URLQueryItem(name: "view", value: "meta")) })
+        #expect(requests.contains { $0.path == "/documents" && $0.queryItems.isEmpty } == false)
+        let fileFolders = requests.filter { $0.path == "/files" }.compactMap { endpoint in
+            endpoint.queryItems.first { $0.name == "folder" }?.value
+        }
+        #expect(Set(fileFolders) == ["root", "fld-work"])
+        #expect(store.files.map(\.id) == ["f-work"])
+        #expect(store.listComplete)
+
+        await store.loadFiles(in: "fld-home")
+        #expect(Set(store.files.map(\.id)) == ["f-work", "f-home"])
+    }
+
+    @Test("Documents loads paged summaries when meta omits documents, and truncated files stay incomplete")
+    @MainActor
+    func documentsPagesAndTruncatedFiles() async {
+        let client = StubAutomationsDocsNetwork()
+        await client.configure(
+            automations: [],
+            folders: [DocumentFolder(id: "fld-work", title: "Work")],
+            files: []
+        )
+        await client.setIncludeDocumentsInMeta(false)
+        await client.setDocuments([
+            DocumentSummary(id: "doc-1", folderId: "fld-work", title: "Handbook")
+        ])
+        await client.setFilesTruncated(true)
+
+        let store = DocumentsStore(client: client)
+        await store.refresh()
+
+        let requests = await client.requestedEndpoints
+        #expect(requests.contains { $0.path == "/documents" && $0.queryItems.contains(URLQueryItem(name: "view", value: "page")) })
+        #expect(store.documents.map(\.id) == ["doc-1"])
+        #expect(store.filesComplete == false)
+        #expect(store.listComplete == false)
+
+        await client.setFilesTruncated(nil)
+        await client.setFilesCapWithoutFlag(true)
+        let capped = DocumentsStore(client: client)
+        await capped.refresh()
+        #expect(capped.files.count == FilesListResponse.folderFileCap)
+        #expect(capped.filesComplete == false)
     }
 }
