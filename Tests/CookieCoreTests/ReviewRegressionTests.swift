@@ -339,6 +339,27 @@ struct ReviewRegressionTests {
         }
     }
 
+    @Test func refreshingWhileCompletingKeepsTheNextOccurrence() async throws {
+        let gate = ResponseGate()
+        for day in ["2027-01-01", "2027-01-02"] {
+            await server.enqueue("GET /tasks", #"{"tasks":[{"id":"t","due_date":"\#(day)"}]}"#)
+        }
+        await server.enqueue("POST /tasks", gate: gate)
+        let store = TodayStore(client: server.client, calendar: utc)
+        await store.refresh()
+        let item = try #require(store.attentionItems.first)
+        let change = Task { await store.complete(item) }
+        try await gate.waitForRequest()
+        #expect(store.attentionItems.isEmpty)
+        await store.refresh()
+        #expect(store.attentionItems.first?.dueDate == "2027-01-02")
+        await gate.release()
+        #expect(await change.value)
+        #expect(store.attentionItems.first?.dueDate == "2027-01-02")
+        #expect(await store.complete(item) == false)
+        #expect(await server.requests("POST /tasks").count == 1)
+    }
+
     @Test func lateArchiveDoesNotRestoreOtherRowsOrPreviousSession() async throws {
         let first = ResponseGate()
         let last = ResponseGate()

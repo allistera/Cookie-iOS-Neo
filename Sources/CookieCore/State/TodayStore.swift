@@ -28,7 +28,12 @@ public final class TodayStore {
     private let now: @Sendable () -> Date
     private let calendar: Calendar
     private var dismissedCodeIDs: Set<String> = []
-    private var pendingCompletions: Set<String> = []
+    // A recurring task keeps its ID when the Worker advances the date.
+    private struct Completion: Hashable {
+        let source: TodayAttentionItem.SourceKind
+        let dueDate: String?
+    }
+    private var pendingCompletions: Set<Completion> = []
     private var needsRefresh = false
 
     public init(
@@ -95,7 +100,9 @@ public final class TodayStore {
         var items: [TodayAttentionItem] = []
         var seenMessageIDs: Set<String> = []
 
-        for task in tasks where !pendingCompletions.contains("task:\(task.id)") {
+        for task in tasks {
+            let source = TodayAttentionItem.SourceKind.task(taskID: task.id)
+            guard !pendingCompletions.contains(Completion(source: source, dueDate: task.dueDate)) else { continue }
             let due = CalendarDayFormat.dueLabel(for: task.dueDate, relativeTo: current, calendar: calendar)
             let subtitle =
                 [task.description, task.messageSubject]
@@ -112,7 +119,8 @@ public final class TodayStore {
                     dueText: due?.text,
                     isUrgent: due?.isUrgent ?? false,
                     messageID: task.messageId,
-                    sourceKind: .task(taskID: task.id)
+                    sourceKind: source,
+                    dueDate: task.dueDate
                 )
             )
         }
@@ -120,7 +128,7 @@ public final class TodayStore {
         for mail in liveMail
         where !seenMessageIDs.contains(mail.id)
             && (pausedAt.map { mail.sentAt <= $0 } ?? true)
-            && !pendingCompletions.contains("mail:\(mail.id)")
+            && !pendingCompletions.contains(Completion(source: .mail(messageID: mail.id), dueDate: nil))
         {
             items.append(
                 TodayAttentionItem(
@@ -216,20 +224,22 @@ public final class TodayStore {
     }
 
     public func complete(_ item: TodayAttentionItem) async -> Bool {
-        guard pendingCompletions.insert(item.id).inserted else { return false }
+        let occurrence = Completion(source: item.sourceKind, dueDate: item.dueDate)
+        guard pendingCompletions.insert(occurrence).inserted else { return false }
         let session = sessionID
-        defer { if session == sessionID { pendingCompletions.remove(item.id) } }
+        defer { if session == sessionID { pendingCompletions.remove(occurrence) } }
         let todayISO = CalendarDayFormat.isoDate(now(), calendar: calendar)
 
         do {
             switch item.sourceKind {
             case .task(let taskID):
+                guard tasks.contains(where: { $0.id == taskID && $0.dueDate == item.dueDate }) else { return false }
                 let _: EmptyResponse = try await client.post(
                     CookieAPIEndpoints.tasks,
                     body: CompleteTaskRequest(id: taskID, today: todayISO)
                 )
                 guard session == sessionID else { return false }
-                tasks.removeAll { $0.id == taskID }
+                tasks.removeAll { $0.id == taskID && $0.dueDate == item.dueDate }
             case .mail(let messageID):
                 let _: EmptyResponse = try await client.patch(
                     CookieAPIEndpoints.messages,

@@ -384,6 +384,7 @@ public struct TodayAttentionItem: Hashable, Identifiable, Sendable {
     public let isUrgent: Bool
     public let messageID: String?
     public let sourceKind: SourceKind
+    public let dueDate: String?
 
     public init(
         id: String,
@@ -392,7 +393,8 @@ public struct TodayAttentionItem: Hashable, Identifiable, Sendable {
         dueText: String?,
         isUrgent: Bool,
         messageID: String?,
-        sourceKind: SourceKind
+        sourceKind: SourceKind,
+        dueDate: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -401,6 +403,7 @@ public struct TodayAttentionItem: Hashable, Identifiable, Sendable {
         self.isUrgent = isUrgent
         self.messageID = messageID
         self.sourceKind = sourceKind
+        self.dueDate = dueDate
     }
 }
 
