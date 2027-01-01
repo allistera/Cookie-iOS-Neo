@@ -64,12 +64,12 @@ public struct UpdateAutomationRequest: Encodable, Equatable, Sendable {
 }
 
 public struct AutomationEventTrigger: Encodable, Equatable, Sendable {
-    public let kind: String
-    public let event: String
+    public let type = "event"
+    public let event = "email_received"
+    public let timeZone: String
 
-    public init(kind: String = "event", event: String = "mail_received") {
-        self.kind = kind
-        self.event = event
+    public init(timeZone: String = TimeZone.current.identifier) {
+        self.timeZone = timeZone
     }
 }
 
@@ -245,12 +245,23 @@ public struct DocumentLinkBlock: Encodable, Equatable, Sendable {
 public struct CreateDocumentLinkRequest: Encodable, Equatable, Sendable {
     public let title: String
     public let folderId: String?
-    public let blocks: [DocumentLinkBlock]
+    public let kind = "document"
 
-    public init(title: String, url: String, folderId: String?) {
+    public init(title: String, folderId: String?) {
         self.title = title
         self.folderId = folderId
-        self.blocks = [DocumentLinkBlock(url: url)]
+    }
+}
+
+public struct UpdateDocumentLinkRequest: Encodable, Equatable, Sendable {
+    public let id: String
+    public let updatedAt: Date?
+    public let blocks: [DocumentLinkBlock]
+
+    public init(document: DocumentSummary, url: String) {
+        id = document.id
+        updatedAt = document.updatedAt
+        blocks = [DocumentLinkBlock(url: url)]
     }
 }
 
@@ -295,7 +306,8 @@ public struct UnifiedDocumentRow: Hashable, Identifiable, Sendable {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_GB")
     ) -> String {
-        let format = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let format =
+            calendar.component(.year, from: date) == calendar.component(.year, from: now)
             ? "d MMM"
             : "d MMM yyyy"
         return CookieDateFormatters.format(date, dateFormat: format, calendar: calendar, locale: locale)

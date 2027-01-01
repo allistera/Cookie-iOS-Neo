@@ -1,5 +1,4 @@
 import AVFoundation
-import PDFKit
 import SwiftUI
 import UIKit
 import VisionKit
@@ -50,7 +49,8 @@ struct DocumentCameraScanner: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: VNDocumentCameraViewController, context: Context) {}
 
-    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+    @MainActor
+    final class Coordinator: NSObject, @MainActor VNDocumentCameraViewControllerDelegate {
         let onScannedPDF: (Data, String) -> Void
         let onCancel: () -> Void
         let onFailure: (String) -> Void
@@ -80,20 +80,63 @@ struct DocumentCameraScanner: UIViewControllerRepresentable {
             _ controller: VNDocumentCameraViewController,
             didFinishWith scan: VNDocumentCameraScan
         ) {
-            let pdf = PDFDocument()
-            for index in 0..<scan.pageCount {
-                let image = scan.imageOfPage(at: index)
-                if let page = PDFPage(image: image) {
-                    pdf.insert(page, at: index)
+            Task { @MainActor in
+                do {
+                    let writer = try ScanWriter()
+                    for index in 0..<scan.pageCount {
+                        try Task.checkCancellation()
+                        try await writer.append(scan.imageOfPage(at: index))
+                    }
+                    let data = try await writer.finish()
+                    let stamp = CookieDateFormatters.format(Date(), dateFormat: "yyyy-MM-dd-HHmm")
+                    onScannedPDF(data, "Scanned-\(stamp).pdf")
+                } catch let error as DocumentImport.Failure {
+                    onFailure(error.localizedDescription)
+                } catch {
+                    onFailure("Couldn’t create a PDF from the scanned pages.")
                 }
             }
-            guard let data = pdf.dataRepresentation(), !data.isEmpty else {
-                onFailure("Couldn’t create a PDF from the scanned pages.")
-                return
-            }
-            let stamp = CookieDateFormatters.format(Date(), dateFormat: "yyyy-MM-dd-HHmm")
-            let filename = "Scanned-\(stamp).pdf"
-            onScannedPDF(data, filename)
         }
+    }
+}
+
+/// Write and release one page at a time instead of retaining every camera image.
+private actor ScanWriter {
+    private let url: URL
+    private let context: CGContext
+
+    init() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var page = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let context = CGContext(url as CFURL, mediaBox: &page, nil) else {
+            throw DocumentImport.Failure.unreadable
+        }
+        self.url = url
+        self.context = context
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func append(_ image: UIImage) throws {
+        autoreleasepool {
+            var page = CGRect(origin: .zero, size: image.size)
+            let box = NSData(bytes: &page, length: MemoryLayout<CGRect>.size)
+            context.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
+            context.translateBy(x: 0, y: page.height)
+            context.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(context)
+            image.draw(in: page)
+            UIGraphicsPopContext()
+            context.endPDFPage()
+        }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= DocumentImport.maxFileBytes else { throw DocumentImport.Failure.tooLarge }
+    }
+
+    func finish() async throws -> Data {
+        context.closePDF()
+        return try await DocumentImport.read(url)
     }
 }

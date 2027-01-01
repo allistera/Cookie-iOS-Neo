@@ -21,6 +21,11 @@ public final class MailStore {
     public private(set) var isLoadingMore = false
     public var actionError: String?
 
+    private var staleSegments = Set<MailSegment>()
+    private var mutations: [String: UUID] = [:]
+    private var pageRevision: [MailSegment: UUID] = [:]
+    private(set) var sessionID = UUID()
+    private let pauseDate: @MainActor () -> Date?
     private let client: any MailNetworking
     private let cache: any MailCaching
     private let now: @Sendable () -> Date
@@ -30,10 +35,12 @@ public final class MailStore {
     public init(
         client: any MailNetworking,
         cache: any MailCaching,
+        pauseDate: @escaping @MainActor () -> Date? = { nil },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.client = client
         self.cache = cache
+        self.pauseDate = pauseDate
         self.now = now
     }
 
@@ -51,7 +58,8 @@ public final class MailStore {
     }
 
     public func emails(for segment: MailSegment) -> [EmailSummary] {
-        let rows = emailsBySegment[segment] ?? []
+        var rows = emailsBySegment[segment] ?? []
+        if let cutoff = pauseDate() { rows = rows.filter { $0.sentAt <= cutoff } }
         if segment == .feed {
             let reference = now()
             return rows.filter { $0.isFromToday(relativeTo: reference) }
@@ -77,17 +85,19 @@ public final class MailStore {
 
     public func loadIfNeeded(segment: MailSegment? = nil) async {
         let target = segment ?? selectedSegment
-        if phase(for: target) == .idle {
+        if phase(for: target) == .idle || staleSegments.contains(target) {
             await refresh(segment: target)
         }
     }
 
     public func refresh(segment: MailSegment? = nil) async {
         let target = segment ?? selectedSegment
+        staleSegments.remove(target)
+        pageRevision[target] = UUID()
         inFlightTasks[target]?.cancel()
 
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             await self.performRefresh(segment: target)
         }
         inFlightTasks[target] = task
@@ -98,7 +108,9 @@ public final class MailStore {
         let existing = emailsBySegment[segment] ?? []
         var loadedCache = false
         if existing.isEmpty {
-            if let cached = await cache.loadEmails(for: segment), !cached.isEmpty {
+            let cached = await cache.loadEmails(for: segment)
+            guard !Task.isCancelled else { return }
+            if let cached, !cached.isEmpty {
                 emailsBySegment[segment] = cached
             }
             loadedCache = true
@@ -111,9 +123,13 @@ public final class MailStore {
 
         do {
             let page: EmailsPageResponse = try await client.get(
-                CookieAPIEndpoints.emails(segment: segment)
+                CookieAPIEndpoints.emails(
+                    segment: segment,
+                    before: pauseDate().map { "\(ISO8601Date.format($0))|ffffffff-ffff-ffff-ffff-ffffffffffff" }
+                )
             )
             try Task.checkCancellation()
+            pageRevision[segment] = UUID()
             emailsBySegment[segment] = page.emails
             nextCursorBySegment[segment] = page.nextCursor
             phaseBySegment[segment] = .loaded
@@ -123,11 +139,14 @@ public final class MailStore {
             return
         } catch let error as APIError where error.isOffline {
             if !loadedCache, let cached = await cache.loadEmails(for: segment) {
+                guard !Task.isCancelled else { return }
                 emailsBySegment[segment] = cached
             }
+            guard !Task.isCancelled else { return }
             let hasData = !(emails(for: segment).isEmpty)
             phaseBySegment[segment] = .offline(hasCachedData: hasData)
         } catch let error as APIError {
+            guard !Task.isCancelled else { return }
             if emails(for: segment).isEmpty {
                 phaseBySegment[segment] = .failed(error.userMessage)
             } else {
@@ -135,6 +154,7 @@ public final class MailStore {
                 phaseBySegment[segment] = .loaded
             }
         } catch {
+            guard !Task.isCancelled else { return }
             if emails(for: segment).isEmpty {
                 phaseBySegment[segment] = .failed(APIError.transport.userMessage)
             } else {
@@ -147,6 +167,7 @@ public final class MailStore {
     }
 
     public func refreshDraftsBestEffort() async {
+        let session = sessionID
         do {
             let response: DraftListResponse = try await client.get(
                 CookieAPIEndpoints.drafts,
@@ -158,28 +179,27 @@ public final class MailStore {
                     byMessage[replyTo] = draft
                 }
             }
+            guard !Task.isCancelled, session == sessionID else { return }
             replyDraftsByMessageID = byMessage
         } catch {
             return
         }
     }
 
-    public func loadMoreIfNeeded(currentEmailID: String) async {
-        let segment = selectedSegment
-        let rows = emails(for: segment)
-        guard !isLoadingMore,
-              let cursor = nextCursorBySegment[segment] ?? nil,
-              !cursor.isEmpty,
-              rows.last?.id == currentEmailID
+    public func loadNextPage(in segment: MailSegment) async {
+        guard !isLoadingMore, segment == selectedSegment,
+            let cursor = nextCursorBySegment[segment] ?? nil, !cursor.isEmpty
         else { return }
-
+        let revision = pageRevision[segment]
+        let session = sessionID
         isLoadingMore = true
-        defer { isLoadingMore = false }
+        defer { if session == sessionID { isLoadingMore = false } }
 
         do {
             let page: EmailsPageResponse = try await client.get(
                 CookieAPIEndpoints.emails(segment: segment, before: cursor)
             )
+            guard session == sessionID, pageRevision[segment] == revision else { return }
             var merged = emailsBySegment[segment] ?? []
             let existingIDs = Set(merged.map(\.id))
             merged.append(contentsOf: page.emails.filter { !existingIDs.contains($0.id) })
@@ -192,28 +212,32 @@ public final class MailStore {
     }
 
     public func archive(_ email: EmailSummary, undoTimeoutNanoseconds: UInt64 = 6_000_000_000) async -> Bool {
-        let snapshots = emailsBySegment
-        let locations = captureLocations(for: email.id)
-        removeLocally(id: email.id)
+        await remove(email, until: nil, undoTimeout: undoTimeoutNanoseconds)
+    }
 
+    private func remove(_ email: EmailSummary, until date: Date?, undoTimeout: UInt64) async -> Bool {
+        let id = email.id
+        guard mutations[id] == nil else { return false }
+        let operation = UUID()
+        mutations[id] = operation
+        defer { if mutations[id] == operation { mutations[id] = nil } }
+        let original = UndoableArchive(email: email, locations: captureLocations(for: id))
+        removeLocally(id: id)
         do {
             let _: EmptyResponse = try await client.patch(
                 CookieAPIEndpoints.messages,
-                body: MessagePatchRequest(id: email.id, isArchived: true)
+                body: MessagePatchRequest(id: id, isArchived: date == nil ? true : nil, scheduledFor: date)
             )
-            await cache.updateEmailState(id: email.id, isUnread: nil, removeFromAllSegments: true)
-            presentUndoArchive(
-                UndoableArchive(email: email, locations: locations),
-                timeoutNanoseconds: undoTimeoutNanoseconds
-            )
+            guard mutations[id] == operation else { return false }
+            removeLocally(id: id)
+            await cache.updateEmailState(id: id, isUnread: nil, removeFromAllSegments: true)
+            guard mutations[id] == operation else { return false }
+            if date == nil { presentUndoArchive(original, timeoutNanoseconds: undoTimeout) }
             return true
-        } catch let error as APIError {
-            emailsBySegment = snapshots
-            actionError = error.userMessage
-            return false
         } catch {
-            emailsBySegment = snapshots
-            actionError = "Couldn’t archive that email. Try again."
+            guard mutations[id] == operation else { return false }
+            if !original.locations.isEmpty { restore(original) }
+            actionError = (error as? APIError ?? .transport).userMessage
             return false
         }
     }
@@ -234,9 +258,12 @@ public final class MailStore {
 
     public func undoLastArchive() async -> Bool {
         guard let undoable = pendingUndoArchive else { return false }
+        let id = undoable.email.id
+        guard mutations[id] == nil else { return false }
+        let operation = UUID()
+        mutations[id] = operation
+        defer { if mutations[id] == operation { mutations[id] = nil } }
         dismissUndoArchive()
-
-        let snapshots = emailsBySegment
         restore(undoable)
 
         do {
@@ -244,19 +271,19 @@ public final class MailStore {
                 CookieAPIEndpoints.messages,
                 body: MessagePatchRequest(id: undoable.email.id, isArchived: false)
             )
+            guard mutations[id] == operation else { return false }
+            restore(undoable)
             for (segment, _) in undoable.locations {
+                guard mutations[id] == operation else { return false }
                 if let updated = emailsBySegment[segment] {
                     await cache.saveEmails(updated, for: segment)
                 }
             }
             return true
-        } catch let error as APIError {
-            emailsBySegment = snapshots
-            actionError = error.userMessage
-            return false
         } catch {
-            emailsBySegment = snapshots
-            actionError = "Couldn’t undo archive. Try again."
+            guard mutations[id] == operation else { return false }
+            removeLocally(id: id)
+            actionError = (error as? APIError ?? .transport).userMessage
             return false
         }
     }
@@ -268,45 +295,28 @@ public final class MailStore {
     }
 
     public func snooze(_ email: EmailSummary, until date: Date) async -> Bool {
-        let snapshots = emailsBySegment
-        removeLocally(id: email.id)
-
-        do {
-            let _: EmptyResponse = try await client.patch(
-                CookieAPIEndpoints.messages,
-                body: MessagePatchRequest(id: email.id, scheduledFor: date)
-            )
-            await cache.updateEmailState(id: email.id, isUnread: nil, removeFromAllSegments: true)
-            return true
-        } catch let error as APIError {
-            emailsBySegment = snapshots
-            actionError = error.userMessage
-            return false
-        } catch {
-            emailsBySegment = snapshots
-            actionError = "Couldn’t snooze that email. Try again."
-            return false
-        }
+        await remove(email, until: date, undoTimeout: 0)
     }
 
     public func setUnread(_ email: EmailSummary, isUnread: Bool) async -> Bool {
-        let snapshots = emailsBySegment
-        applyReadLocally(id: email.id, isUnread: isUnread)
-
+        let id = email.id
+        guard mutations[id] == nil else { return false }
+        let operation = UUID()
+        mutations[id] = operation
+        defer { if mutations[id] == operation { mutations[id] = nil } }
+        applyReadLocally(id: id, isUnread: isUnread)
         do {
             let _: EmptyResponse = try await client.patch(
-                CookieAPIEndpoints.messages,
-                body: MessagePatchRequest(id: email.id, isUnread: isUnread)
+                CookieAPIEndpoints.messages, body: MessagePatchRequest(id: id, isUnread: isUnread)
             )
-            await cache.updateEmailState(id: email.id, isUnread: isUnread, removeFromAllSegments: false)
-            return true
-        } catch let error as APIError {
-            emailsBySegment = snapshots
-            actionError = error.userMessage
-            return false
+            guard mutations[id] == operation else { return false }
+            applyReadLocally(id: id, isUnread: isUnread)
+            await cache.updateEmailState(id: id, isUnread: isUnread, removeFromAllSegments: false)
+            return mutations[id] == operation
         } catch {
-            emailsBySegment = snapshots
-            actionError = "Couldn’t update read status. Try again."
+            guard mutations[id] == operation else { return false }
+            applyReadLocally(id: id, isUnread: email.isUnread)
+            actionError = (error as? APIError ?? .transport).userMessage
             return false
         }
     }
@@ -345,13 +355,22 @@ public final class MailStore {
         }
     }
 
+    public func invalidateSegments() {
+        staleSegments = Set(MailSegment.allCases)
+    }
+
     public func handleRealtimeUpdate() async {
-        await refresh(segment: selectedSegment)
+        invalidateSegments()
+        if pauseDate() == nil { await refresh(segment: selectedSegment) }
     }
 
     public func resetForSignOut() {
         for task in inFlightTasks.values { task.cancel() }
         inFlightTasks.removeAll()
+        sessionID = UUID()
+        pageRevision.removeAll()
+        mutations.removeAll()
+        staleSegments.removeAll()
         dismissUndoArchive()
         emailsBySegment.removeAll()
         nextCursorBySegment.removeAll()
@@ -366,7 +385,7 @@ public final class MailStore {
         var result: [(segment: MailSegment, index: Int)] = []
         for segment in MailSegment.allCases {
             if let rows = emailsBySegment[segment],
-               let index = rows.firstIndex(where: { $0.id == id })
+                let index = rows.firstIndex(where: { $0.id == id })
             {
                 result.append((segment: segment, index: index))
             }

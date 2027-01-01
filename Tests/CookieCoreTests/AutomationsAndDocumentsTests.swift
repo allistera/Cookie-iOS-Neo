@@ -1,9 +1,10 @@
 import Foundation
 import Testing
+
 #if COOKIE_APP_TESTS
-@testable import Cookie
+    @testable import Cookie
 #else
-@testable import CookieCore
+    @testable import CookieCore
 #endif
 
 private actor StubAutomationsDocsNetwork: MailNetworking {
@@ -39,7 +40,9 @@ private actor StubAutomationsDocsNetwork: MailNetworking {
             return try decoder.decode(Response.self, from: data)
         }
         if endpoint.path == "/files" {
-            let data = try JSONEncoder.cookieAPI().encode(FilesListResponse(files: files))
+            let folder = endpoint.queryItems.first { $0.name == "folder" }?.value
+            let listing = FilesListResponse(files: files.filter { $0.folderId == folder })
+            let data = try JSONEncoder.cookieAPI().encode(listing)
             return try decoder.decode(Response.self, from: data)
         }
         throw APIError.server(status: 404)
@@ -83,6 +86,12 @@ private actor StubAutomationsDocsNetwork: MailNetworking {
         encoder: JSONEncoder,
         decoder: JSONDecoder
     ) async throws -> Response {
+        if endpoint.path == "/documents", let update = body as? UpdateDocumentLinkRequest,
+            let document = documents.first(where: { $0.id == update.id })
+        {
+            let data = try JSONEncoder.cookieAPI().encode(DocumentSingleResponse(document: document))
+            return try decoder.decode(Response.self, from: data)
+        }
         if endpoint.path == "/automations", let update = body as? UpdateAutomationRequest {
             if let index = automations.firstIndex(where: { $0.id == update.id }) {
                 automations[index].enabled = update.enabled
@@ -170,7 +179,7 @@ struct AutomationsAndDocumentsTests {
         #expect(store.runningCount == 3)
         #expect(store.draftPrompt.isEmpty)
         #expect(store.automations.last?.name == "When a parcel is on its way")
-        #expect(store.automations.last?.instruction == "Track it in Paper trail")
+        #expect(store.automations.last?.instruction == "When a parcel is on its way, track it in Paper trail")
     }
 
     @Test("Documents uploads scanned PDFs to selected folder and validates pasted links")
@@ -204,6 +213,10 @@ struct AutomationsAndDocumentsTests {
         #expect(await client.uploadedFilenames == ["Scanned-2026-12-31.pdf"])
         #expect(await client.uploadedFolders == ["fld-work"])
         #expect(store.rows.count == 2)
+
+        let reopened = DocumentsStore(client: client)
+        await reopened.refresh()
+        #expect(Set(reopened.files.compactMap(\.folderId)) == ["fld-home", "fld-work"])
 
         // Reject unsafe link scheme, accept https link.
         let rejected = await store.saveLink(rawURL: "javascript:alert(1)")

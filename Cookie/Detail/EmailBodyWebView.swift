@@ -115,7 +115,7 @@ struct EmailBodyWebView: UIViewRepresentable {
                 }
 
                 guard !Task.isCancelled else { return }
-                let wrapped = MailHTMLDocument.wrap(
+                let wrapped = MailHTMLDocument.wrapPrepared(
                     html: html,
                     blocksRemoteContent: blocksRemoteContent,
                     baseFontSize: Double(baseFontSize)
@@ -143,7 +143,8 @@ struct EmailBodyWebView: UIViewRepresentable {
                     encodedContentRuleList: MailHTMLDocument.blockRemoteSubresourcesRuleJSON
                 )
             } catch {
-                logger.error("Content rule list compilation failed: \(String(describing: type(of: error)), privacy: .public)")
+                logger.error(
+                    "Content rule list compilation failed: \(String(describing: type(of: error)), privacy: .public)")
                 return nil
             }
         }
@@ -170,16 +171,16 @@ struct EmailBodyWebView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
             if navigationAction.navigationType == .linkActivated,
-               let url = navigationAction.request.url,
-               MailHTMLDocument.isExternallyOpenable(url)
+                let url = navigationAction.request.url,
+                MailHTMLDocument.isExternallyOpenable(url)
             {
                 await UIApplication.shared.open(url)
                 return .cancel
             }
 
             if navigationAction.targetFrame?.isMainFrame == true,
-               let url = navigationAction.request.url,
-               url == MailHTMLDocument.baseURL || url.absoluteString == "about:blank"
+                let url = navigationAction.request.url,
+                url == MailHTMLDocument.baseURL || url.absoluteString == "about:blank"
             {
                 return .allow
             }

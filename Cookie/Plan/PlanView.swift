@@ -146,11 +146,13 @@ struct PlanView: View {
     }
 
     private var weekContent: some View {
-        ScrollView {
+        let days = planStore.weekDaySections
+        let untimed = planStore.tasksWithoutTime
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 dayStrip
 
-                if planStore.weekDaySections.isEmpty && planStore.tasksWithoutTime.isEmpty {
+                if days.isEmpty && untimed.isEmpty {
                     ContentUnavailableView {
                         Label("Nothing planned this week", systemImage: "calendar")
                     } description: {
@@ -158,7 +160,7 @@ struct PlanView: View {
                     }
                     .padding(.top, 32)
                 } else {
-                    ForEach(planStore.weekDaySections) { section in
+                    ForEach(days) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(section.heading)
                                 .font(.title3.bold())
@@ -172,14 +174,14 @@ struct PlanView: View {
                         }
                     }
 
-                    if !planStore.tasksWithoutTime.isEmpty {
+                    if !untimed.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Without a time")
                                 .font(.title3.bold())
                                 .foregroundStyle(CookieColor.forest)
 
                             VStack(spacing: 10) {
-                                ForEach(planStore.tasksWithoutTime) { task in
+                                ForEach(untimed) { task in
                                     unscheduledTaskCard(task)
                                 }
                             }
@@ -219,18 +221,20 @@ struct PlanView: View {
                     .frame(maxWidth: .infinity, minHeight: 56)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(day.date.formatted(.dateTime.weekday(.wide).day().month()))\(isSelected ? ", selected" : "")")
+                .accessibilityLabel(
+                    "\(day.date.formatted(.dateTime.weekday(.wide).day().month()))\(isSelected ? ", selected" : "")")
             }
         }
         .accessibilityIdentifier("plan-day-strip")
     }
 
     private func weekEntryCard(_ entry: PlanWeekEntry) -> some View {
-        let barColor: Color = switch entry.kind {
-        case .event: CookieColor.forest
-        case .scheduledTask: CookieColor.switchOn
-        case .deadline: CookieColor.urgent
-        }
+        let barColor: Color =
+            switch entry.kind {
+            case .event: CookieColor.forest
+            case .scheduledTask: CookieColor.switchOn
+            case .deadline: CookieColor.urgent
+            }
 
         return HStack(spacing: 12) {
             Text(entry.timeLabel)
@@ -266,8 +270,7 @@ struct PlanView: View {
 
         let findTimeButton = Button("Find a time") {
             Task {
-                _ = await planStore.scheduleWithFoundTime(task)
-                await todayStore.refresh()
+                if await planStore.scheduleWithFoundTime(task) != nil { todayStore.invalidate() }
             }
         }
         .font(.subheadline.weight(.semibold))
@@ -353,6 +356,7 @@ struct PlanView: View {
                                             .padding(.leading, 16)
                                     }
                                     projectCardSection(node)
+                                        .padding(.leading, CGFloat(min(node.depth, 4)) * 12)
                                 }
                             }
                             .background(
@@ -411,13 +415,24 @@ struct PlanView: View {
                     Divider()
                         .overlay(CookieColor.hairline)
                         .padding(.leading, 16)
-                    projectTaskRow(task, subtasks: node.subtasksByParentID[task.id] ?? [])
+                    ProjectTaskRow(
+                        task: task, children: node.subtasksByParentID, planStore: planStore, todayStore: todayStore)
                 }
             }
         }
     }
 
-    private func projectTaskRow(_ task: PlanTaskItem, subtasks: [PlanTaskItem]) -> some View {
+}
+
+private struct ProjectTaskRow: View {
+    let task: PlanTaskItem
+    let children: [String: [PlanTaskItem]]
+    let planStore: PlanStore
+    let todayStore: TodayStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let subtasks = children[task.id] ?? []
         let due = CalendarDayFormat.dueLabel(for: task.dueDate)
         let isExpanded = planStore.expandedTaskIDs.contains(task.id)
 
@@ -425,8 +440,7 @@ struct PlanView: View {
             HStack(alignment: .center, spacing: 8) {
                 Button {
                     Task {
-                        _ = await planStore.toggleTaskCompletion(task)
-                        await todayStore.refresh()
+                        if await planStore.toggleTaskCompletion(task) { todayStore.invalidate() }
                     }
                 } label: {
                     Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
@@ -483,28 +497,8 @@ struct PlanView: View {
                         .overlay(CookieColor.hairline)
                         .padding(.leading, 40)
 
-                    HStack(spacing: 8) {
-                        Button {
-                            Task { _ = await planStore.toggleTaskCompletion(subtask) }
-                        } label: {
-                            Image(systemName: subtask.isCompleted ? "checkmark.circle.fill" : "circle")
-                                .font(.title3)
-                                .foregroundStyle(CookieColor.switchOn)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(subtask.isCompleted ? "Mark \(subtask.content) incomplete" : "Mark \(subtask.content) done")
-
-                        Text(subtask.content)
-                            .font(.body)
-                            .foregroundStyle(subtask.isCompleted ? CookieColor.secondaryText : CookieColor.forest)
-                            .strikethrough(subtask.isCompleted)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Spacer()
-                    }
-                    .padding(.leading, 28)
-                    .padding(.trailing, 16)
+                    ProjectTaskRow(task: subtask, children: children, planStore: planStore, todayStore: todayStore)
+                        .padding(.leading, 16)
                 }
             }
         }

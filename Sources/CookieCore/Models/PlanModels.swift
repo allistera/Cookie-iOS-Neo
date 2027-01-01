@@ -20,7 +20,7 @@ public struct TaskProject: Codable, Hashable, Identifiable, Sendable {
     public let name: String
     public let description: String?
     public let isFavorite: Bool
-    public let position: Int
+    public let position: Double
     public let taskCount: Int
 
     public init(
@@ -29,7 +29,7 @@ public struct TaskProject: Codable, Hashable, Identifiable, Sendable {
         name: String,
         description: String? = nil,
         isFavorite: Bool = false,
-        position: Int = 0,
+        position: Double = 0,
         taskCount: Int = 0
     ) {
         self.id = id
@@ -52,7 +52,7 @@ public struct TaskProject: Codable, Hashable, Identifiable, Sendable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Project"
         description = try container.decodeIfPresent(String.self, forKey: .description)
         isFavorite = try container.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
-        position = try container.decodeIfPresent(Int.self, forKey: .position) ?? 0
+        position = try container.decodeIfPresent(Double.self, forKey: .position) ?? 0
         taskCount = try container.decodeIfPresent(Int.self, forKey: .taskCount) ?? 0
     }
 }
@@ -85,8 +85,9 @@ public struct PlanTaskItem: Codable, Hashable, Identifiable, Sendable {
     public var durationMinutes: Int?
     public var timeZone: String?
     public var priority: Int?
-    public var position: Int
+    public var position: Double
     public var completedAt: Date?
+    public let recurrence: String?
 
     public var isCompleted: Bool {
         completedAt != nil
@@ -104,8 +105,9 @@ public struct PlanTaskItem: Codable, Hashable, Identifiable, Sendable {
         durationMinutes: Int? = nil,
         timeZone: String? = nil,
         priority: Int? = nil,
-        position: Int = 0,
-        completedAt: Date? = nil
+        position: Double = 0,
+        completedAt: Date? = nil,
+        recurrence: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -120,11 +122,12 @@ public struct PlanTaskItem: Codable, Hashable, Identifiable, Sendable {
         self.priority = priority
         self.position = position
         self.completedAt = completedAt
+        self.recurrence = recurrence
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, projectId, parentId, content, description
-        case dueDate, dueTime, durationMinutes, timeZone, priority, position, completedAt
+        case dueDate, dueTime, durationMinutes, timeZone, priority, position, completedAt, recurrence
     }
 
     public init(from decoder: any Decoder) throws {
@@ -140,8 +143,9 @@ public struct PlanTaskItem: Codable, Hashable, Identifiable, Sendable {
         durationMinutes = try container.decodeIfPresent(Int.self, forKey: .durationMinutes)
         timeZone = try container.decodeIfPresent(String.self, forKey: .timeZone)
         priority = try container.decodeIfPresent(Int.self, forKey: .priority)
-        position = try container.decodeIfPresent(Int.self, forKey: .position) ?? 0
-        completedAt = try? container.decodeIfPresent(Date.self, forKey: .completedAt)
+        position = try container.decodeIfPresent(Double.self, forKey: .position) ?? 0
+        recurrence = try container.decodeIfPresent(String.self, forKey: .recurrence)
+        completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
     }
 }
 
@@ -192,6 +196,8 @@ public struct CreateTaskItemRequest: Encodable, Equatable, Sendable {
 public struct UpdateTaskItemRequest: Encodable, Equatable, Sendable {
     public let id: String
     public let completed: Bool?
+    public let today: String?
+    public let expectedDueDate: String?
     public let dueDate: String?
     public let dueTime: String?
     public let durationMinutes: Int?
@@ -200,6 +206,8 @@ public struct UpdateTaskItemRequest: Encodable, Equatable, Sendable {
     public init(
         id: String,
         completed: Bool? = nil,
+        today: String? = nil,
+        expectedDueDate: String? = nil,
         dueDate: String? = nil,
         dueTime: String? = nil,
         durationMinutes: Int? = nil,
@@ -207,6 +215,8 @@ public struct UpdateTaskItemRequest: Encodable, Equatable, Sendable {
     ) {
         self.id = id
         self.completed = completed
+        self.today = today
+        self.expectedDueDate = expectedDueDate
         self.dueDate = dueDate
         self.dueTime = dueTime
         self.durationMinutes = durationMinutes
@@ -286,12 +296,15 @@ public struct PlanWeekDaySection: Hashable, Identifiable, Sendable {
 public struct ProjectNode: Hashable, Identifiable, Sendable {
     public let id: String
     public let project: TaskProject
+    public let depth: Int
     public let tasks: [PlanTaskItem]
     public let subtasksByParentID: [String: [PlanTaskItem]]
 
     public var completedCount: Int {
-        let all = tasks + subtasksByParentID.values.flatMap { $0 }
-        return all.filter(\.isCompleted).count
+        tasks.count(where: \.isCompleted)
+            + subtasksByParentID.values.reduce(0) {
+                $0 + $1.count(where: \.isCompleted)
+            }
     }
 
     public var totalCount: Int {
@@ -304,9 +317,11 @@ public struct ProjectNode: Hashable, Identifiable, Sendable {
 
     public init(
         project: TaskProject,
+        depth: Int = 0,
         tasks: [PlanTaskItem],
         subtasksByParentID: [String: [PlanTaskItem]]
     ) {
+        self.depth = depth
         self.id = project.id
         self.project = project
         self.tasks = tasks

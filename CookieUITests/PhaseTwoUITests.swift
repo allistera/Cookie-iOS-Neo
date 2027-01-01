@@ -24,6 +24,9 @@ final class PhaseTwoUITests: XCTestCase {
 
         // Reply sheet opens with AI notice and editable body; never auto-sends.
         XCTAssertTrue(app.staticTexts["reply-ai-notice"].waitForExistence(timeout: 5))
+        let recipient = app.descendants(matching: .any)["reply-to-field"]
+        XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+        XCTAssertEqual(recipient.value as? String, "abhishek@company.example")
         let sendButton = app.buttons["reply-send-button"]
         XCTAssertTrue(sendButton.waitForExistence(timeout: 5))
         XCTAssertTrue(sendButton.isEnabled)

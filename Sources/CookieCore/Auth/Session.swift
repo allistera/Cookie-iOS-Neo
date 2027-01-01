@@ -46,6 +46,8 @@ public final class Session {
     public private(set) var state: State
     public private(set) var authGeneration: UInt64 = 0
 
+    @ObservationIgnored public var onSessionEnd: (@MainActor () async -> Void)?
+    private var isEnding = false
     private let source: any CredentialsSource
     private let defaults: UserDefaults
     private let signedOutKey = "cookie.session.explicitlySignedOut"
@@ -108,31 +110,51 @@ public final class Session {
     }
 
     public func signOut() async {
+        await endSession(notice: nil)
+    }
+
+    private func endSession(notice: String?) async {
+        guard case .signedIn = state, !isEnding else { return }
+        isEnding = true
         authGeneration &+= 1
         defaults.set(true, forKey: signedOutKey)
         try? source.clear()
+        await onSessionEnd?()
         await onClearProtectedData()
-        state = .signedOut(notice: nil)
-        await source.endWebSession()
+        state = .signedOut(notice: notice)
+        isEnding = false
+        if notice == nil { await source.endWebSession() }
     }
 
     public func accessToken() async throws -> String {
+        guard case .signedIn = state, !isEnding else { throw APIError.unauthorised }
+        let generation = authGeneration
         do {
-            return try await source.accessToken()
+            let value = try await source.accessToken()
+            guard generation == authGeneration else { throw APIError.unauthorised }
+            return value
         } catch let failure as CredentialsFailure where failure == .signInRequired {
-            await invalidate()
+            await invalidate(ifCurrentGeneration: generation)
             throw APIError.unauthorised
+        } catch let error as APIError {
+            throw error
         } catch {
             throw APIError.transport
         }
     }
 
     public func renewAccessToken() async throws -> String {
+        guard case .signedIn = state, !isEnding else { throw APIError.unauthorised }
+        let generation = authGeneration
         do {
-            return try await source.renewedAccessToken()
+            let value = try await source.renewedAccessToken()
+            guard generation == authGeneration else { throw APIError.unauthorised }
+            return value
         } catch let failure as CredentialsFailure where failure == .signInRequired {
-            await invalidate()
+            await invalidate(ifCurrentGeneration: generation)
             throw APIError.unauthorised
+        } catch let error as APIError {
+            throw error
         } catch {
             throw APIError.transport
         }
@@ -144,10 +166,6 @@ public final class Session {
 
     public func invalidate(ifCurrentGeneration expected: UInt64) async {
         guard expected == authGeneration else { return }
-        authGeneration &+= 1
-        defaults.set(true, forKey: signedOutKey)
-        try? source.clear()
-        await onClearProtectedData()
-        state = .signedOut(notice: "Your session expired. Sign in again.")
+        await endSession(notice: "Your session expired. Sign in again.")
     }
 }

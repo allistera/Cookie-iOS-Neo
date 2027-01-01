@@ -27,13 +27,19 @@ public enum MailHTMLDocument {
         blocksRemoteContent: Bool,
         baseFontSize: Double
     ) -> String {
-        let trackerFree = TrackingImages.removingTrackers(from: html)
+        wrapPrepared(
+            html: TrackingImages.removingTrackers(from: html),
+            blocksRemoteContent: blocksRemoteContent, baseFontSize: baseFontSize)
+    }
+
+    static func wrapPrepared(html trackerFree: String, blocksRemoteContent: Bool, baseFontSize: Double) -> String {
         let clampedSize = baseFontSize.isFinite ? min(max(baseFontSize, 13), 68) : 17
-        let csp: String = if blocksRemoteContent {
-            "default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'; font-src data:;"
-        } else {
-            "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src data: https: http:;"
-        }
+        let csp: String =
+            if blocksRemoteContent {
+                "default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'; font-src data:;"
+            } else {
+                "default-src 'none'; img-src https: http: data: cid:; style-src 'unsafe-inline' https: http:; font-src data: https: http:;"
+            }
 
         return """
             <!DOCTYPE html><html><head><meta charset="utf-8">\

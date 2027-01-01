@@ -1,30 +1,28 @@
 import Foundation
 import Testing
+
 #if COOKIE_APP_TESTS
-@testable import Cookie
+    @testable import Cookie
 #else
-@testable import CookieCore
+    @testable import CookieCore
 #endif
 
 private actor StubTodayNetwork: MailNetworking {
     var tasksPayload = TodayPayload()
     var events: [CalendarEvent] = []
     var timeline: [TimelineItem] = []
-    var pausedAt: Date?
     var completedTaskIDs: [String] = []
-    var pauseUpdates: [String?] = []
+    var putCount = 0
     var failWith: APIError?
 
     func configure(
         tasks: TodayPayload,
         events: [CalendarEvent],
-        timeline: [TimelineItem] = [],
-        pausedAt: Date? = nil
+        timeline: [TimelineItem] = []
     ) {
         self.tasksPayload = tasks
         self.events = events
         self.timeline = timeline
-        self.pausedAt = pausedAt
     }
 
     func setFail(_ error: APIError?) {
@@ -46,10 +44,6 @@ private actor StubTodayNetwork: MailNetworking {
         }
         if endpoint.path == "/timeline" {
             let data = try JSONEncoder.cookieAPI().encode(TimelineResponse(items: timeline))
-            return try decoder.decode(Response.self, from: data)
-        }
-        if endpoint.path == "/emails/inbox-pause" {
-            let data = try JSONEncoder.cookieAPI().encode(InboxPauseResponse(pausedAt: pausedAt))
             return try decoder.decode(Response.self, from: data)
         }
         throw APIError.server(status: 404)
@@ -91,12 +85,7 @@ private actor StubTodayNetwork: MailNetworking {
         decoder: JSONDecoder
     ) async throws -> Response {
         if let failWith { throw failWith }
-        if endpoint.path == "/emails/inbox-pause", let req = body as? InboxPauseUpdateRequest {
-            pauseUpdates.append(req.pausedAt)
-            pausedAt = req.pausedAt.flatMap { ISO8601Date.parse($0) }
-            let data = try JSONEncoder.cookieAPI().encode(InboxPauseResponse(pausedAt: pausedAt))
-            return try decoder.decode(Response.self, from: data)
-        }
+        putCount += 1
         throw APIError.server(status: 404)
     }
 
@@ -124,9 +113,11 @@ private actor StubTodayNetwork: MailNetworking {
 
 @Suite("Today, Inbox Pause, and Catch Up")
 struct TodayAndCatchUpTests {
-    @Test("Today builds live availability, next event countdown, attention list, and syncs task completion + pause")
+    @Test(
+        "Today builds live availability, next event countdown, attention list, and syncs task completion and persists pause locally"
+    )
     @MainActor
-    func todayScheduleCompleteAndPauseSync() async {
+    func todayScheduleCompleteAndLocalPause() async {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         let now = ISO8601Date.parse("2026-12-29T10:24:00Z")!
@@ -182,17 +173,15 @@ struct TodayAndCatchUpTests {
         #expect(store.attentionItems.count == 1)
         #expect(await client.completedTaskIDs == ["t-1"])
 
-        // Pause and resume inbox, verifying PUT /emails/inbox-pause sync.
         await store.togglePause()
-        #expect(store.isPaused == true)
+        #expect(store.isPaused)
         #expect(store.availabilityHeading == "Inbox paused.")
-
-        await store.togglePause()
-        #expect(store.isPaused == false)
-        let updates = await client.pauseUpdates
-        #expect(updates.count == 2)
-        #expect(updates[0] != nil)
-        #expect(updates[1] == nil)
+        let reopened = TodayStore(client: client, defaults: defaults, now: { now }, calendar: utc)
+        #expect(reopened.pausedAt == now)
+        await reopened.togglePause()
+        #expect(!reopened.isPaused)
+        #expect(TodayStore(client: client, defaults: defaults).pausedAt == nil)
+        #expect(await client.putCount == 0)
 
         defaults.removePersistentDomain(forName: suite)
     }

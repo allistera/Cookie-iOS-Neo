@@ -105,7 +105,7 @@ struct FullEmailView: View {
             .padding(.top, 24)
 
         case .loaded(let body, _):
-            if let html = body.bodyHtml, !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let html = detailStore.preparedHTML {
                 EmailBodyWebView(
                     html: html,
                     blocksRemoteContent: !detailStore.allowsRemoteImages,

@@ -122,6 +122,7 @@ struct MailView: View {
 
     @ViewBuilder
     private var content: some View {
+        let segment = mailStore.selectedSegment
         let emails = mailStore.currentEmails
         let phase = mailStore.currentPhase
 
@@ -171,7 +172,9 @@ struct MailView: View {
                         .tint(CookieColor.secondaryText)
                     }
                     .onAppear {
-                        Task { await mailStore.loadMoreIfNeeded(currentEmailID: email.id) }
+                        if email.id == emails.last?.id && mailStore.hasMore(for: segment) {
+                            Task { await mailStore.loadNextPage(in: segment) }
+                        }
                     }
                 }
 

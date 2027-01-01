@@ -94,37 +94,37 @@ public protocol MailNetworking: Sendable {
     ) async throws -> Response
 }
 
-public extension MailNetworking {
-    func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+extension MailNetworking {
+    public func get<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
         try await get(endpoint, decoder: .cookieAPI())
     }
 
-    func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+    public func post<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body
     ) async throws -> Response {
         try await post(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
     }
 
-    func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+    public func patch<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body
     ) async throws -> Response {
         try await patch(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
     }
 
-    func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+    public func put<Body: Encodable & Sendable, Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         body: Body
     ) async throws -> Response {
         try await put(endpoint, body: body, encoder: .cookieAPI(), decoder: .cookieAPI())
     }
 
-    func delete<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
+    public func delete<Response: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> Response {
         try await delete(endpoint, decoder: .cookieAPI())
     }
 
-    func uploadMultipart<Response: Decodable & Sendable>(
+    public func uploadMultipart<Response: Decodable & Sendable>(
         _ endpoint: Endpoint,
         fileData: Data,
         filename: String,
@@ -155,11 +155,11 @@ public struct APIClient: MailNetworking, Sendable {
     }()
 
     private let tokens: TokenProvider
-    private let transport: Transport
+    private let transport: Transport?
 
     public init(
         tokens: TokenProvider,
-        transport: @escaping Transport = { try await APIClient.session.data(for: $0) }
+        transport: Transport? = nil
     ) {
         self.tokens = tokens
         self.transport = transport
@@ -227,13 +227,26 @@ public struct APIClient: MailNetworking, Sendable {
         body.append(Data("--\(boundary)\r\n".utf8))
         body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"\r\n".utf8))
         body.append(Data("Content-Type: \(mimeType)\r\n\r\n".utf8))
-        body.append(fileData)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-
+        // Stage the multipart envelope once for the initial upload and a possible 401 retry.
+        // Avoid another full-size in-memory copy of the document.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try body.write(to: file, options: [.atomic, .completeFileProtection])
+        let handle = try FileHandle(forWritingTo: file)
+        do {
+            try handle.seekToEnd()
+            try handle.write(contentsOf: fileData)
+            try handle.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+            try handle.close()
+        } catch {
+            try? handle.close()
+            throw error
+        }
         return try await request(
             endpoint,
             method: "POST",
-            body: body,
+            body: nil,
+            uploadFile: file,
             contentType: "multipart/form-data; boundary=\(boundary)",
             decoder: decoder
         )
@@ -243,6 +256,7 @@ public struct APIClient: MailNetworking, Sendable {
         _ endpoint: Endpoint,
         method: String,
         body: Data?,
+        uploadFile: URL? = nil,
         contentType: String? = "application/json",
         decoder: JSONDecoder
     ) async throws -> Response {
@@ -256,6 +270,7 @@ public struct APIClient: MailNetworking, Sendable {
             endpoint,
             method: method,
             body: body,
+            uploadFile: uploadFile,
             contentType: contentType,
             token: currentToken
         )
@@ -268,6 +283,7 @@ public struct APIClient: MailNetworking, Sendable {
                 endpoint,
                 method: method,
                 body: body,
+                uploadFile: uploadFile,
                 contentType: contentType,
                 token: renewedToken
             )
@@ -286,7 +302,13 @@ public struct APIClient: MailNetworking, Sendable {
             return empty
         }
         do {
-            return try decoder.decode(Response.self, from: data)
+            let decoded = try decoder.decode(Response.self, from: data)
+            try await ensureCurrentGeneration(requestGeneration)
+            return decoded
+        } catch let error as APIError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw APIError.decoding
         }
@@ -296,6 +318,7 @@ public struct APIClient: MailNetworking, Sendable {
         _ endpoint: Endpoint,
         method: String,
         body: Data?,
+        uploadFile: URL?,
         contentType: String?,
         token: String
     ) async throws -> (Data, Int) {
@@ -306,12 +329,20 @@ public struct APIClient: MailNetworking, Sendable {
         request.timeoutInterval = endpoint.timeoutInterval
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if body != nil, let contentType {
+        if body != nil || uploadFile != nil, let contentType {
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
 
         do {
-            let (data, response) = try await transport(request)
+            let (data, response): (Data, URLResponse)
+            if let transport {
+                if let uploadFile { request.httpBody = try Data(contentsOf: uploadFile, options: .mappedIfSafe) }
+                (data, response) = try await transport(request)
+            } else if let uploadFile {
+                (data, response) = try await Self.session.upload(for: request, fromFile: uploadFile)
+            } else {
+                (data, response) = try await Self.session.data(for: request)
+            }
             guard let http = response as? HTTPURLResponse else { throw APIError.transport }
             return (data, http.statusCode)
         } catch let error as APIError {

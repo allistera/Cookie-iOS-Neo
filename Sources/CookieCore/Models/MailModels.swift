@@ -121,12 +121,12 @@ public struct Recipients: Codable, Hashable, Sendable {
 
 public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
     public let id: String
-    public let fromName: String?
-    public let fromAddress: String
-    public let subject: String?
-    public let snippet: String?
+    public private(set) var fromName: String?
+    public private(set) var fromAddress: String
+    public private(set) var subject: String?
+    public private(set) var snippet: String?
     public let aiPreview: String?
-    public let sentAt: Date
+    public private(set) var sentAt: Date
     public var isUnread: Bool
     public var isArchived: Bool
     public let isSent: Bool
@@ -194,9 +194,20 @@ public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
         scheduledFor = try? container.decodeIfPresent(Date.self, forKey: .scheduledFor)
     }
 
+    mutating func fillMissingEnvelope(from body: MessageBody) {
+        guard fromAddress.isEmpty || sentAt == .distantPast else { return }
+        if let actual = body.subject { subject = actual }
+        if let message = body.thread.first(where: { $0.id == id }) {
+            fromName = message.fromName
+            fromAddress = message.fromAddress
+            sentAt = message.sentAt
+            snippet = message.snippet
+        }
+    }
+
     public var senderName: String {
         let trimmed = fromName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? fromAddress : trimmed
+        return trimmed.isEmpty ? (fromAddress.isEmpty ? "Unknown sender" : fromAddress) : trimmed
     }
 
     public var displayName: String {
@@ -219,7 +230,8 @@ public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var initials: String {
-        let parts = senderName
+        let parts =
+            senderName
             .split(whereSeparator: { $0.isWhitespace || $0 == "." || $0 == "_" || $0 == "-" })
             .map(String.init)
             .filter { !$0.isEmpty }
@@ -238,13 +250,14 @@ public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_GB")
     ) -> String {
-        let format: String = if calendar.isDate(sentAt, inSameDayAs: now) {
-            "HH:mm"
-        } else if calendar.component(.year, from: sentAt) == calendar.component(.year, from: now) {
-            "d MMM"
-        } else {
-            "d MMM yyyy"
-        }
+        let format: String =
+            if calendar.isDate(sentAt, inSameDayAs: now) {
+                "HH:mm"
+            } else if calendar.component(.year, from: sentAt) == calendar.component(.year, from: now) {
+                "d MMM"
+            } else {
+                "d MMM yyyy"
+            }
         return CookieDateFormatters.format(sentAt, dateFormat: format, calendar: calendar, locale: locale)
     }
 
@@ -253,7 +266,9 @@ public struct EmailSummary: Codable, Hashable, Identifiable, Sendable {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_GB")
     ) -> String {
-        let format = calendar.component(.year, from: sentAt) == calendar.component(.year, from: now)
+        if sentAt == .distantPast { return "" }
+        let format =
+            calendar.component(.year, from: sentAt) == calendar.component(.year, from: now)
             ? "d MMMM"
             : "d MMMM yyyy"
         return CookieDateFormatters.format(sentAt, dateFormat: format, calendar: calendar, locale: locale)

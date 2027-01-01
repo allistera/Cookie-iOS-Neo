@@ -52,12 +52,22 @@ public struct DraftListResponse: Codable, Equatable, Sendable {
     }
 }
 
-/// Full draft returned by `GET /drafts/:id`, `POST /drafts`, and `PATCH /drafts/:id` (camelCase).
+public struct DraftAttachment: Codable, Equatable, Sendable {
+    public let id: String
+    public let filename: String
+}
+
+/// GET returns the complete draft. Writes return only the id and revision.
 public struct DraftDetail: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let to: String
     public let subject: String
     public let text: String
+    public private(set) var cc = ""
+    public private(set) var bcc = ""
+    public private(set) var html: String?
+    public private(set) var followUpAt: String?
+    public private(set) var attachments: [DraftAttachment] = []
     public let replyToMessageId: String?
     public let updatedAt: String?
     public let isAiGenerated: Bool
@@ -81,7 +91,7 @@ public struct DraftDetail: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, to, subject, text, replyToMessageId, updatedAt, isAiGenerated
+        case id, to, cc, bcc, subject, text, html, attachments, followUpAt, replyToMessageId, updatedAt, isAiGenerated
     }
 
     public init(from decoder: any Decoder) throws {
@@ -90,6 +100,11 @@ public struct DraftDetail: Codable, Equatable, Identifiable, Sendable {
         to = try container.decodeIfPresent(String.self, forKey: .to) ?? ""
         subject = try container.decodeIfPresent(String.self, forKey: .subject) ?? ""
         text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+        cc = try container.decodeIfPresent(String.self, forKey: .cc) ?? ""
+        bcc = try container.decodeIfPresent(String.self, forKey: .bcc) ?? ""
+        html = try container.decodeIfPresent(String.self, forKey: .html)
+        followUpAt = try container.decodeIfPresent(String.self, forKey: .followUpAt)
+        attachments = try container.decodeIfPresent([DraftAttachment].self, forKey: .attachments) ?? []
         replyToMessageId = try container.decodeIfPresent(String.self, forKey: .replyToMessageId)
         updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
         isAiGenerated = try container.decodeIfPresent(Bool.self, forKey: .isAiGenerated) ?? false
@@ -110,7 +125,11 @@ public struct DraftSaveRequest: Encodable, Equatable, Sendable {
     public let subject: String
     public let text: String
     public let replyToMessageId: String?
-    public let expectedUpdatedAt: String?
+    public var cc: String = ""
+    public var bcc: String = ""
+    public var attachmentIds: [String] = []
+    public var followUpAt: String?
+    public var expectedUpdatedAt: String?
 
     public init(
         to: String,
@@ -134,6 +153,10 @@ public struct SendEmailRequest: Encodable, Equatable, Sendable {
     public let subject: String
     public let text: String
     public let replyToMessageId: String?
+    public var cc: String = ""
+    public var bcc: String = ""
+    public var attachmentIds: [String] = []
+    public var followUpAt: String?
     public let requestId: String
 
     public init(

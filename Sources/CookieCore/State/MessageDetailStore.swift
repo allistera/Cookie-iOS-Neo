@@ -56,10 +56,28 @@ public final class MessageDetailStore {
         )
     }
 
-    public var hasBlockedRemoteImages: Bool {
-        guard !allowsRemoteImages, let html = loadedBody?.bodyHtml else { return false }
-        let trackerFree = TrackingImages.removingTrackers(from: html)
-        return TrackingImages.containsRemoteImage(in: trackerFree)
+    public private(set) var preparedHTML: String?
+    private var hasRemoteImages = false
+    public var hasBlockedRemoteImages: Bool { !allowsRemoteImages && hasRemoteImages }
+
+    private func display(_ body: MessageBody, cached: Bool) async {
+        if preparedHTML == nil || loadedBody?.bodyHtml != body.bodyHtml {
+            let prepared = await Self.prepare(body.bodyHtml)
+            guard !Task.isCancelled else { return }
+            preparedHTML = prepared.html
+            hasRemoteImages = prepared.remote
+        }
+        email.fillMissingEnvelope(from: body)
+        bodyPhase = .loaded(body, isFromOfflineCache: cached)
+    }
+
+    @concurrent
+    private static func prepare(_ html: String?) async -> (html: String?, remote: Bool) {
+        guard let html, !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (nil, false)
+        }
+        let cleaned = TrackingImages.removingTrackers(from: html)
+        return (cleaned, TrackingImages.containsRemoteImage(in: cleaned))
     }
 
     public func load() async {
@@ -67,21 +85,23 @@ public final class MessageDetailStore {
             await self?.markReadIfNeeded()
         }
 
-        if case .loaded(_, let fromCache) = bodyPhase, !fromCache {
+        if case .loaded(let body, let fromCache) = bodyPhase, !fromCache {
+            await display(body, cached: false)
             await markReadTask.value
             return
         }
 
         if let cached = await cache.loadBody(id: email.id) {
-            bodyPhase = .loaded(cached, isFromOfflineCache: true)
+            await display(cached, cached: true)
         } else {
             bodyPhase = .loading
         }
 
         do {
             let fetched: MessageBody = try await client.get(CookieAPIEndpoints.message(id: email.id))
-            bodyPhase = .loaded(fetched, isFromOfflineCache: false)
+            try Task.checkCancellation()
             await cache.saveBody(fetched)
+            await display(fetched, cached: false)
         } catch is CancellationError {
             markReadTask.cancel()
             await markReadTask.value

@@ -18,6 +18,9 @@ public final class AutomationsStore {
     public private(set) var isCreating = false
     public var actionError: String?
 
+    public private(set) var pendingIDs: Set<String> = []
+    private var sessionID = UUID()
+    private var refreshID = UUID()
     private let client: any MailNetworking
 
     public init(client: any MailNetworking) {
@@ -35,6 +38,8 @@ public final class AutomationsStore {
     }
 
     public func refresh() async {
+        let request = UUID()
+        refreshID = request
         if phase == .idle {
             phase = .loading
         }
@@ -44,17 +49,23 @@ public final class AutomationsStore {
                 CookieAPIEndpoints.automations,
                 decoder: .cookieCamelCase()
             )
+            try Task.checkCancellation()
+            guard request == refreshID else { return }
             automations = response.automations
             phase = .loaded
         } catch is CancellationError {
+            guard request == refreshID else { return }
+            if phase == .loading { phase = .idle }
             return
         } catch let error as APIError where error.isOffline {
+            guard request == refreshID else { return }
             if automations.isEmpty {
                 phase = .offline
             } else {
                 phase = .loaded
             }
         } catch let error as APIError {
+            guard request == refreshID else { return }
             if automations.isEmpty {
                 phase = .failed(error.userMessage)
             } else {
@@ -62,6 +73,7 @@ public final class AutomationsStore {
                 phase = .loaded
             }
         } catch {
+            guard request == refreshID else { return }
             if automations.isEmpty {
                 phase = .failed(APIError.transport.userMessage)
             } else {
@@ -75,6 +87,9 @@ public final class AutomationsStore {
         guard let index = automations.firstIndex(where: { $0.id == automation.id }) else {
             return false
         }
+        guard pendingIDs.insert(automation.id).inserted else { return false }
+        let session = sessionID
+        defer { if sessionID == session { pendingIDs.remove(automation.id) } }
         let previous = automations[index].enabled
         automations[index].enabled = enabled
 
@@ -85,15 +100,19 @@ public final class AutomationsStore {
                 encoder: .cookieCamelCase(),
                 decoder: .cookieCamelCase()
             )
-            automations[index] = response.automation
+            guard sessionID == session, response.automation.id == automation.id,
+                let current = automations.firstIndex(where: { $0.id == automation.id })
+            else { return false }
+            automations[current] = response.automation
             return true
-        } catch let error as APIError {
-            automations[index].enabled = previous
-            actionError = error.userMessage
-            return false
         } catch {
-            automations[index].enabled = previous
-            actionError = "Couldn’t update that automation. Try again."
+            guard sessionID == session else { return false }
+            if let current = automations.firstIndex(where: { $0.id == automation.id }),
+                automations[current].enabled == enabled
+            {
+                automations[current].enabled = previous
+            }
+            actionError = (error as? APIError)?.userMessage ?? "Couldn’t update that automation. Try again."
             return false
         }
     }
@@ -103,7 +122,8 @@ public final class AutomationsStore {
         guard !trimmed.isEmpty, !isCreating else { return false }
 
         isCreating = true
-        defer { isCreating = false }
+        let session = sessionID
+        defer { if sessionID == session { isCreating = false } }
 
         let (name, instruction) = Self.splitPrompt(trimmed)
 
@@ -114,21 +134,28 @@ public final class AutomationsStore {
                 encoder: .cookieCamelCase(),
                 decoder: .cookieCamelCase()
             )
+            guard session == sessionID else { return false }
+            automations.removeAll { $0.id == response.automation.id }
             automations.append(response.automation)
             draftPrompt = ""
             return true
         } catch let error as APIError {
+            guard session == sessionID else { return false }
             actionError = error.userMessage
             return false
         } catch {
+            guard session == sessionID else { return false }
             actionError = "Couldn’t add that automation. Try again."
             return false
         }
     }
 
     public func resetForSignOut() {
+        sessionID = UUID()
+        refreshID = UUID()
         phase = .idle
         automations = []
+        pendingIDs.removeAll()
         draftPrompt = ""
         isCreating = false
         actionError = nil
@@ -142,8 +169,8 @@ public final class AutomationsStore {
                 let first = String(cleaned[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let rest = String(cleaned[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !first.isEmpty && !rest.isEmpty {
-                    let capitalized = rest.prefix(1).uppercased() + rest.dropFirst()
-                    return (String(first.prefix(120)), String(capitalized.prefix(2000)))
+                    // The event fires on every email. Keep its condition in the instruction.
+                    return (String(first.prefix(120)), String(cleaned.prefix(2000)))
                 }
             }
         }
