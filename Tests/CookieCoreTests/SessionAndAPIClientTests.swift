@@ -1,9 +1,10 @@
 import Foundation
 import Testing
+
 #if COOKIE_APP_TESTS
-@testable import Cookie
+    @testable import Cookie
 #else
-@testable import CookieCore
+    @testable import CookieCore
 #endif
 
 @MainActor
@@ -13,11 +14,18 @@ private final class MockCredentialsSource: CredentialsSource {
     var token = "token-1"
     var renewedToken = "token-2"
     var clearCount = 0
+    var expiryGate: ResponseGate?
 
     func storedProfile() -> UserProfile? { profile }
     func signIn() async throws { hasStoredCredentials = true }
     func accessToken() async throws -> String { token }
-    func renewedAccessToken() async throws -> String { renewedToken }
+    func renewedAccessToken() async throws -> String {
+        if let expiryGate {
+            await expiryGate.hold()
+            throw CredentialsFailure.signInRequired
+        }
+        return renewedToken
+    }
     func clear() throws {
         clearCount += 1
         hasStoredCredentials = false
@@ -75,6 +83,34 @@ struct SessionAndAPIClientTests {
         await #expect(throws: APIError.offline) {
             let _: EmailsPageResponse = try await client.get(CookieAPIEndpoints.emails(segment: .needsYou))
         }
+    }
+
+    @Test("Expired renewal cannot invalidate a new session, and current expiry clears stores once")
+    @MainActor
+    func delayedRenewalAfterSignIn() async throws {
+        let source = MockCredentialsSource()
+        source.hasStoredCredentials = true
+        let gate = ResponseGate()
+        source.expiryGate = gate
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = Session(source: source, defaults: defaults)
+        var resets = 0
+        session.onSessionEnd = { resets += 1 }
+        let renewal = Task { try await session.renewAccessToken() }
+        try await gate.waitForRequest()
+        await session.signOut()
+        await session.signIn()
+        let current = session.state
+        await gate.release()
+        await #expect(throws: APIError.unauthorised) { try await renewal.value }
+        #expect(session.state == current)
+        #expect(resets == 1)
+        await #expect(throws: APIError.unauthorised) { try await session.renewAccessToken() }
+        #expect(session.state == .signedOut(notice: "Your session expired. Sign in again."))
+        #expect(resets == 2)
+        #expect(source.clearCount == 2)
     }
 
     @Test("Signing out clears credentials and wipes protected offline mail cache")
