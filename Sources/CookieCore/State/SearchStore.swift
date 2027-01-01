@@ -26,6 +26,7 @@ public final class SearchStore {
 
     public func scheduleSearch(debounceNanoseconds: UInt64 = 250_000_000) {
         searchTask?.cancel()
+        searchTask = nil
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             results = []
@@ -43,14 +44,8 @@ public final class SearchStore {
     }
 
     public func searchImmediately() async {
-        searchTask?.cancel()
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            results = []
-            phase = .idle
-            return
-        }
-        await executeSearch(trimmed)
+        scheduleSearch(debounceNanoseconds: 0)
+        await searchTask?.value
     }
 
     public func resetForSignOut() {
@@ -73,12 +68,16 @@ public final class SearchStore {
         } catch is CancellationError {
             return
         } catch let error as APIError where error.isOffline {
-            results = await cache.searchCachedEmails(query: trimmed)
+            let matches = await cache.searchCachedEmails(query: trimmed)
+            guard !Task.isCancelled else { return }
+            results = matches
             phase = .loaded(isOfflineResults: true)
         } catch let error as APIError {
+            guard !Task.isCancelled else { return }
             results = []
             phase = .failed(error.userMessage)
         } catch {
+            guard !Task.isCancelled else { return }
             results = []
             phase = .failed(APIError.transport.userMessage)
         }

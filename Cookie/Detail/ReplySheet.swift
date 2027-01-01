@@ -19,11 +19,13 @@ struct ReplySheet: View {
         client: any MailNetworking,
         mailStore: MailStore
     ) {
+        let session = mailStore.sessionID
         _composer = State(
             initialValue: ReplyComposerStore(
                 mode: mode,
                 existingDraft: existingDraft,
                 client: client,
+                isCurrentSession: { mailStore.sessionID == session },
                 onDraftSaved: { draft in
                     mailStore.setReplyDraftLocally(draft)
                 },
@@ -45,6 +47,12 @@ struct ReplySheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 recipientRow
+                if !composer.cc.isEmpty { metadata("Cc", composer.cc) }
+                if !composer.bcc.isEmpty { metadata("Bcc", composer.bcc) }
+                if !composer.attachments.isEmpty {
+                    metadata("Attachments", composer.attachments.map(\.filename).joined(separator: ", "))
+                }
+                if let followUpAt = composer.followUpAt { metadata("Follow up", followUpAt) }
                 Divider().overlay(CookieColor.hairline)
 
                 subjectRow
@@ -54,6 +62,7 @@ struct ReplySheet: View {
 
                 editorContent
             }
+            .disabled(!composer.canEdit && composer.loadState == .ready && !composer.isReadOnly)
             .background(CookieColor.page.ignoresSafeArea())
             .navigationTitle(composer.navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -65,7 +74,7 @@ struct ReplySheet: View {
                         Image(systemName: "xmark")
                             .accessibilityLabel("Close \(composer.navigationTitle.lowercased())")
                     }
-                    .disabled(composer.sendState == .sending)
+                    .disabled(isBusy)
                     .accessibilityIdentifier("reply-close-button")
                 }
 
@@ -94,6 +103,7 @@ struct ReplySheet: View {
                     .accessibilityIdentifier("reply-send-button")
                 }
             }
+            .interactiveDismissDisabled(composer.hasUnsavedContent || isBusy)
             .confirmationDialog(
                 "Keep this draft?",
                 isPresented: $showDiscardConfirmation,
@@ -101,14 +111,12 @@ struct ReplySheet: View {
             ) {
                 Button("Save draft") {
                     Task {
-                        await composer.saveDraftNow()
-                        dismiss()
+                        if await composer.saveDraftNow() { dismiss() }
                     }
                 }
                 Button("Discard draft", role: .destructive) {
                     Task {
-                        await composer.discardDraft()
-                        dismiss()
+                        if await composer.discardDraft() { dismiss() }
                     }
                 }
                 Button("Keep editing", role: .cancel) {}
@@ -133,29 +141,31 @@ struct ReplySheet: View {
         }
     }
 
+    private var isBusy: Bool {
+        composer.isSavingDraft || composer.isDiscarding || composer.sendState == .sending
+            || composer.sendState == .sent || composer.loadState == .generatingAI
+    }
+
+    private func metadata(_ label: String, _ value: String) -> some View {
+        Text("\(label): \(value)")
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+    }
+
     private var recipientRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("To")
-                .font(.body)
                 .foregroundStyle(CookieColor.secondaryText)
-
-            if composer.isReply, let displayName = composer.recipientDisplayName {
-                Text(displayName)
-                    .font(.body)
-                    .foregroundStyle(CookieColor.forest)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("To \(displayName)")
-            } else {
-                TextField("Recipient email", text: $composer.to)
-                    .font(.body)
-                    .foregroundStyle(CookieColor.forest)
-                    .keyboardType(.emailAddress)
-                    .textContentType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($focusedField, equals: .to)
-                    .accessibilityIdentifier("reply-to-field")
-            }
+            TextField("Recipient email", text: $composer.to, axis: .vertical)
+                .foregroundStyle(CookieColor.forest)
+                .keyboardType(.emailAddress)
+                .textContentType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($focusedField, equals: .to)
+                .disabled(!composer.canEdit)
+                .accessibilityIdentifier("reply-to-field")
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 48)
@@ -171,6 +181,7 @@ struct ReplySheet: View {
                 .font(.body)
                 .foregroundStyle(CookieColor.forest)
                 .focused($focusedField, equals: .subject)
+                .disabled(!composer.canEdit)
                 .accessibilityIdentifier("reply-subject-field")
         }
         .padding(.horizontal, 16)
@@ -180,7 +191,10 @@ struct ReplySheet: View {
     @ViewBuilder
     private var statusHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if composer.isAIGenerated {
+            if composer.isReadOnly {
+                Text("This draft contains formatting. Edit or send it in Cookie on the web to keep the original.")
+                    .font(.subheadline)
+            } else if composer.isAIGenerated {
                 Text("Cookie wrote this. Check it before you send.")
                     .font(.subheadline)
                     .foregroundStyle(CookieColor.secondaryText)
@@ -195,6 +209,7 @@ struct ReplySheet: View {
                 }
                 .tint(CookieColor.forest)
                 .frame(minHeight: 44)
+                .disabled(composer.isSavingDraft)
                 .accessibilityIdentifier("reply-draft-with-cookie-button")
             }
 
@@ -253,6 +268,7 @@ struct ReplySheet: View {
 
         case .ready:
             TextEditor(text: $composer.bodyText)
+                .disabled(!composer.canEdit)
                 .font(.body)
                 .foregroundStyle(CookieColor.forest)
                 .scrollContentBackground(.hidden)

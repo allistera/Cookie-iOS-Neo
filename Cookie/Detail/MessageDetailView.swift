@@ -25,19 +25,23 @@ struct MessageDetailView: View {
         self.todayStore = todayStore
         self.client = client
         self.onOpenToday = onOpenToday
+        let session = mailStore.sessionID
         _detailStore = State(
             initialValue: MessageDetailStore(
                 email: email,
                 client: client,
                 cache: cache,
                 onMarkedRead: { id, isUnread in
+                    guard mailStore.sessionID == session else { return }
                     mailStore.applyReadLocally(id: id, isUnread: isUnread)
                 },
                 onArchived: { archivedEmail in
+                    guard mailStore.sessionID == session else { return }
                     mailStore.recordArchivedExternally(archivedEmail)
                     todayStore?.removeLocallyByMessageID(archivedEmail.id)
                 },
                 onSnoozed: { id in
+                    guard mailStore.sessionID == session else { return }
                     mailStore.removeLocally(id: id)
                     todayStore?.removeLocallyByMessageID(id)
                 }
@@ -47,6 +51,10 @@ struct MessageDetailView: View {
 
     private var existingReplyDraft: DraftSummary? {
         mailStore.replyDraft(for: detailStore.email.id)
+    }
+
+    private var awaitingSender: Bool {
+        existingReplyDraft == nil && detailStore.email.fromAddress.isEmpty && detailStore.bodyPhase == .loading
     }
 
     var body: some View {
@@ -106,6 +114,7 @@ struct MessageDetailView: View {
                             systemImage: "arrowshape.turn.up.left"
                         )
                     }
+                    .disabled(awaitingSender)
 
                     Button {
                         showSnoozeSheet = true
@@ -194,6 +203,7 @@ struct MessageDetailView: View {
             .tint(CookieColor.forest)
             .frame(minHeight: 44)
             .accessibilityLabel(hasDraft ? "Review ready reply" : "Write a reply")
+            .disabled(awaitingSender)
             .accessibilityIdentifier("detail-reply-button")
         }
         .padding(.leading, 20)

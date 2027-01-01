@@ -25,7 +25,12 @@ public final class ReplyComposerStore {
 
     public let mode: Mode
     public var to: String
-    public let recipientDisplayName: String?
+    public private(set) var cc = ""
+    public private(set) var bcc = ""
+    public private(set) var attachments: [DraftAttachment] = []
+    public private(set) var followUpAt: String?
+    public private(set) var isReadOnly = false
+    public private(set) var isDiscarding = false
     public var subject: String
     public var bodyText: String = ""
     public private(set) var isAIGenerated: Bool
@@ -36,6 +41,7 @@ public final class ReplyComposerStore {
     public private(set) var isSavingDraft = false
     public var errorMessage: String?
 
+    private let isCurrentSession: @MainActor () -> Bool
     private let client: any MailNetworking
     private let onDraftSaved: @MainActor (DraftSummary) -> Void
     private let onDraftDeleted: @MainActor (String?) -> Void
@@ -63,40 +69,30 @@ public final class ReplyComposerStore {
         mode: Mode,
         existingDraft: DraftSummary? = nil,
         client: any MailNetworking,
+        isCurrentSession: @escaping @MainActor () -> Bool = { true },
         onDraftSaved: @escaping @MainActor (DraftSummary) -> Void = { _ in },
         onDraftDeleted: @escaping @MainActor (String?) -> Void = { _ in },
         onSent: @escaping @MainActor (String?) -> Void = { _ in }
     ) {
         self.mode = mode
         self.client = client
+        self.isCurrentSession = isCurrentSession
         self.onDraftSaved = onDraftSaved
         self.onDraftDeleted = onDraftDeleted
         self.onSent = onSent
 
         switch mode {
         case .reply(let email):
-            self.to = existingDraft?.to.isEmpty == false ? (existingDraft?.to ?? email.fromAddress) : email.fromAddress
-            self.recipientDisplayName = email.senderName
-            if let existingSubject = existingDraft?.subject, !existingSubject.isEmpty {
-                self.subject = existingSubject
-            } else {
-                self.subject = email.displaySubject
-            }
-            self.draftID = existingDraft?.id
-            self.isAIGenerated = existingDraft?.isAiGenerated ?? false
-            if existingDraft != nil {
-                self.loadState = .loadingDraft
-            }
+            self.to = existingDraft?.to ?? email.fromAddress
+            self.subject = existingDraft?.subject ?? email.displaySubject
         case .compose:
             self.to = existingDraft?.to ?? ""
-            self.recipientDisplayName = nil
             self.subject = existingDraft?.subject ?? ""
-            self.draftID = existingDraft?.id
-            self.isAIGenerated = existingDraft?.isAiGenerated ?? false
-            if existingDraft != nil {
-                self.loadState = .loadingDraft
-            }
         }
+        self.draftID = existingDraft?.id
+        self.isAIGenerated = existingDraft?.isAiGenerated ?? false
+        if existingDraft != nil { self.loadState = .loadingDraft }
+        self.lastSavedSnapshot = currentSnapshot
     }
 
     public var navigationTitle: String {
@@ -116,32 +112,43 @@ public final class ReplyComposerStore {
         return false
     }
 
+    public var canEdit: Bool {
+        isCurrentSession() && !isReadOnly && !isDiscarding && loadState == .ready && sendState != .sending
+            && sendState != .sent
+    }
+
     public var canSend: Bool {
         let trimmedTo = to.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTo.isEmpty, !trimmedBody.isEmpty else { return false }
-        return sendState != .sending && loadState != .loadingDraft && loadState != .generatingAI
+        return canEdit && !isSavingDraft && !currentSnapshot.subject.isEmpty
     }
 
     public var hasUnsavedContent: Bool {
-        if let lastSavedSnapshot, currentSnapshot == lastSavedSnapshot {
-            return false
-        }
-        return !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || (!isReply && (!to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        currentSnapshot != lastSavedSnapshot
     }
 
     public func loadExistingDraftIfNeeded() async {
-        guard let draftID, loadState == .loadingDraft else { return }
+        guard isCurrentSession(), let draftID else { return }
+        switch loadState {
+        case .loadingDraft, .failed: break
+        default: return
+        }
+        loadState = .loadingDraft
+        errorMessage = nil
         do {
             let response: DraftDetailResponse = try await client.get(
                 CookieAPIEndpoints.draft(id: draftID),
                 decoder: .cookieCamelCase()
             )
             let draft = response.draft
-            if !draft.to.isEmpty { to = draft.to }
-            if !draft.subject.isEmpty { subject = draft.subject }
+            to = draft.to
+            subject = draft.subject
+            cc = draft.cc
+            bcc = draft.bcc
+            attachments = draft.attachments
+            followUpAt = draft.followUpAt
+            isReadOnly = draft.html?.isEmpty == false
             bodyText = draft.text
             updatedAt = draft.updatedAt
             isAIGenerated = draft.isAiGenerated
@@ -164,7 +171,8 @@ public final class ReplyComposerStore {
     public func generateAIDraft(
         instruction: String = "Write a concise, helpful reply to this email."
     ) async {
-        guard sendState != .sending, loadState != .generatingAI else { return }
+        guard canEdit, !isSavingDraft else { return }
+        autosaveTask?.cancel()
         loadState = .generatingAI
         errorMessage = nil
 
@@ -183,7 +191,7 @@ public final class ReplyComposerStore {
                 decoder: .cookieCamelCase()
             )
             if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               !response.draft.subject.isEmpty
+                !response.draft.subject.isEmpty
             {
                 subject = response.draft.subject
             }
@@ -204,88 +212,114 @@ public final class ReplyComposerStore {
 
     public func scheduleAutosave(debounceNanoseconds: UInt64 = 1_000_000_000) {
         autosaveTask?.cancel()
-        guard hasUnsavedContent, sendState != .sending, sendState != .sent else { return }
+        guard hasUnsavedContent, canEdit, !isSavingDraft else { return }
         autosaveTask = Task { @MainActor [weak self] in
             if debounceNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: debounceNanoseconds)
             }
             guard !Task.isCancelled, let self else { return }
+            // A debounce task must never cancel a write already on the wire.
+            self.autosaveTask = nil
             await self.saveDraftNow()
         }
     }
 
-    public func saveDraftNow() async {
+    @discardableResult
+    public func saveDraftNow() async -> Bool {
         autosaveTask?.cancel()
-        guard hasUnsavedContent, sendState != .sending, sendState != .sent else { return }
+        autosaveTask = nil
+        guard canEdit, !isSavingDraft else { return false }
+        guard hasUnsavedContent else { return true }
+        let snapshot = currentSnapshot
         isSavingDraft = true
-        defer { isSavingDraft = false }
+        errorMessage = nil
+        defer {
+            isSavingDraft = false
+            if currentSnapshot != snapshot { scheduleAutosave() }
+        }
 
-        let payload = DraftSaveRequest(
-            to: to.trimmingCharacters(in: .whitespacesAndNewlines),
-            subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
-            text: bodyText,
-            replyToMessageId: replyToMessageID,
-            expectedUpdatedAt: updatedAt
+        var payload = DraftSaveRequest(
+            to: snapshot.to, subject: snapshot.subject, text: snapshot.text,
+            replyToMessageId: replyToMessageID, expectedUpdatedAt: updatedAt
         )
-
+        payload.cc = cc
+        payload.bcc = bcc
+        payload.attachmentIds = attachments.map(\.id)
+        payload.followUpAt = followUpAt
         do {
-            let response: DraftDetailResponse
-            if let draftID {
-                response = try await client.patch(
-                    CookieAPIEndpoints.draft(id: draftID),
-                    body: payload,
-                    encoder: .cookieCamelCase(),
-                    decoder: .cookieCamelCase()
-                )
-            } else {
-                response = try await client.post(
-                    CookieAPIEndpoints.drafts,
-                    body: payload,
-                    encoder: .cookieCamelCase(),
-                    decoder: .cookieCamelCase()
-                )
-            }
-            let saved = response.draft
+            let saved = try await writeDraft(payload)
+            guard isCurrentSession() else { return false }
             draftID = saved.id
             updatedAt = saved.updatedAt
-            lastSavedSnapshot = currentSnapshot
+            lastSavedSnapshot = snapshot
             onDraftSaved(
                 DraftSummary(
-                    id: saved.id,
-                    to: saved.to,
-                    subject: saved.subject,
-                    preview: String(saved.text.prefix(140)),
-                    replyToMessageId: saved.replyToMessageId ?? replyToMessageID,
-                    updatedAt: saved.updatedAt,
+                    id: saved.id, to: snapshot.to, subject: snapshot.subject,
+                    preview: String(snapshot.text.prefix(140)),
+                    replyToMessageId: replyToMessageID, updatedAt: saved.updatedAt,
                     isAiGenerated: isAIGenerated
                 )
             )
+            return !hasUnsavedContent
         } catch {
-            return
+            errorMessage = "Couldn’t save your draft. Your edits are still here. Try again."
+            return false
         }
     }
 
-    public func discardDraft() async {
+    private func writeDraft(_ payload: DraftSaveRequest) async throws -> DraftDetail {
+        var request = payload
+        if let id = draftID {
+            do {
+                let response: DraftDetailResponse = try await client.patch(
+                    CookieAPIEndpoints.draft(id: id), body: payload,
+                    encoder: .cookieCamelCase(), decoder: .cookieCamelCase()
+                )
+                return response.draft
+            } catch APIError.server(status: 409) {
+                // Preserve the newer remote copy. Never update or delete it on subsequent retries.
+                guard isCurrentSession() else { throw CancellationError() }
+                draftID = nil
+                updatedAt = nil
+                request.expectedUpdatedAt = nil
+            }
+        }
+        let response: DraftDetailResponse = try await client.post(
+            CookieAPIEndpoints.drafts, body: request,
+            encoder: .cookieCamelCase(), decoder: .cookieCamelCase()
+        )
+        return response.draft
+    }
+
+    @discardableResult
+    public func discardDraft() async -> Bool {
+        guard canEdit, !isSavingDraft else { return false }
         autosaveTask?.cancel()
-        guard let id = draftID else { return }
-        draftID = nil
+        guard let id = draftID else { return true }
+        isDiscarding = true
+        defer { isDiscarding = false }
         do {
             let _: EmptyResponse = try await client.delete(
-                CookieAPIEndpoints.draft(id: id),
-                decoder: .cookieCamelCase()
+                CookieAPIEndpoints.draft(id: id), decoder: .cookieCamelCase()
             )
+        } catch APIError.server(status: 404) {
+            // Already removed by another device.
         } catch {
-            // Still remove local indicator on explicit discard.
+            errorMessage = "Couldn’t discard this draft. Try again."
+            return false
         }
+        draftID = nil
+        guard isCurrentSession() else { return false }
         onDraftDeleted(replyToMessageID)
+        return true
     }
 
     /// Sends the email strictly when called from the user's explicit Send tap.
     /// Uses a stable `requestId` per payload so retrying after a transient failure
     /// never double-sends the same message.
     public func send() async -> Bool {
-        autosaveTask?.cancel()
         guard canSend else { return false }
+        autosaveTask?.cancel()
 
         let trimmedTo = to.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -305,7 +339,7 @@ public final class ReplyComposerStore {
         sendState = .sending
         errorMessage = nil
 
-        let request = SendEmailRequest(
+        var request = SendEmailRequest(
             to: trimmedTo,
             subject: trimmedSubject,
             text: trimmedText,
@@ -313,6 +347,10 @@ public final class ReplyComposerStore {
             requestId: requestID
         )
 
+        request.cc = cc
+        request.bcc = bcc
+        request.attachmentIds = attachments.map(\.id)
+        request.followUpAt = followUpAt
         do {
             let _: SendEmailResponse = try await client.post(
                 CookieAPIEndpoints.send,
@@ -320,6 +358,7 @@ public final class ReplyComposerStore {
                 encoder: .cookieCamelCase(),
                 decoder: .cookieCamelCase()
             )
+            guard isCurrentSession() else { return false }
             sendState = .sent
             pendingSendFingerprint = nil
             pendingRequestID = nil
@@ -332,6 +371,7 @@ public final class ReplyComposerStore {
                 )
             }
 
+            guard isCurrentSession() else { return false }
             onSent(replyToMessageID)
             return true
         } catch is CancellationError {
