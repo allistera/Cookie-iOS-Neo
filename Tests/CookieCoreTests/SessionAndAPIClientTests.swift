@@ -147,4 +147,43 @@ struct SessionAndAPIClientTests {
         #expect(await cache.loadEmails(for: .needsYou) == nil)
         defaults.removePersistentDomain(forName: suiteName)
     }
+
+    @Test("Multipart filenames drop quotes, CR, LF, and other header-breaking characters")
+    func sanitizesMultipartFilenames() async throws {
+        #expect(APIClient.sanitizedMultipartFilename("report.pdf") == "report.pdf")
+        #expect(
+            APIClient.sanitizedMultipartFilename("evil\"\r\nX-Injected: yes;.pdf")
+                == "evilX-Injected: yes.pdf"
+        )
+        #expect(APIClient.sanitizedMultipartFilename("\r\n\"") == "file")
+
+        let tokens = TokenProvider(current: { "tok" }, renewed: { "tok" }, invalidate: {})
+        let captured = CapturedUploadBody()
+        let client = APIClient(tokens: tokens) { request in
+            await captured.store(request.httpBody ?? Data())
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            return (Data(#"{"file":{"id":"uploaded","name":"safe.pdf"}}"#.utf8), response)
+        }
+
+        let _: FileUploadResponse = try await client.uploadMultipart(
+            CookieAPIEndpoints.files,
+            fileData: Data("bytes".utf8),
+            filename: "notes\"\r\n.pdf",
+            mimeType: "application/pdf"
+        )
+        let body = String(decoding: await captured.body, as: UTF8.self)
+        #expect(body.contains("filename=\"notes.pdf\""))
+        #expect(body.contains("filename=\"notes\"") == false)
+        #expect(body.contains("\r\n.pdf") == false)
+    }
+}
+
+private actor CapturedUploadBody {
+    var body = Data()
+    func store(_ data: Data) { body = data }
 }

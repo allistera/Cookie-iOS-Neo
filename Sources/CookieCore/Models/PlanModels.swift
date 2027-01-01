@@ -150,10 +150,43 @@ public struct PlanTaskItem: Codable, Hashable, Identifiable, Sendable {
 }
 
 public struct PlanTaskItemsResponse: Codable, Equatable, Sendable {
-    public let items: [PlanTaskItem]
+    public static let treeTaskCap = 5000
 
-    public init(items: [PlanTaskItem]) {
+    public let items: [PlanTaskItem]
+    public let truncated: Bool?
+    public let truncatedWasPresent: Bool
+
+    public init(items: [PlanTaskItem], truncated: Bool? = nil) {
         self.items = items
+        self.truncated = truncated
+        self.truncatedWasPresent = truncated != nil
+    }
+
+    /// The tree is complete only when the Worker says so, or when a missing
+    /// flag still returned fewer than the silent 5,000-task cap.
+    public var isComplete: Bool {
+        if truncated == true { return false }
+        if truncatedWasPresent { return truncated != true }
+        return items.count < Self.treeTaskCap
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case items, truncated
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = (try? container.decodeIfPresent([PlanTaskItem].self, forKey: .items)) ?? []
+        truncatedWasPresent = container.contains(.truncated)
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(items, forKey: .items)
+        if truncatedWasPresent {
+            try container.encodeIfPresent(truncated, forKey: .truncated)
+        }
     }
 }
 

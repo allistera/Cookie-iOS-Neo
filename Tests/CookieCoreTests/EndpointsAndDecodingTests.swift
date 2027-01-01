@@ -32,6 +32,14 @@ struct EndpointsAndDecodingTests {
         )
     }
 
+    @Test("Notifications WebSocket URL includes user and ticket")
+    func webSocketURLIncludesUserAndTicket() {
+        #expect(
+            CookieAPIEndpoints.webSocket(user: "user-1", ticket: "ticket-abc").url?.absoluteString
+                == "wss://notifications-api.infinitywave.online/ws?user=user-1&ticket=ticket-abc"
+        )
+    }
+
     @Test("Decodes GET /emails payload with AI preview and recipients")
     func decodesEmailsPage() throws {
         let json = """

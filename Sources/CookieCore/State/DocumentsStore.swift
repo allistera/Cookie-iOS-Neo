@@ -19,6 +19,10 @@ public final class DocumentsStore {
     public var selectedFolderID: String?
     public private(set) var isUploading = false
     public var actionError: String?
+    public private(set) var documentsComplete = true
+    public private(set) var filesComplete = true
+
+    public var listComplete: Bool { documentsComplete && filesComplete }
 
     private struct PendingLink: Hashable {
         let url: String
@@ -80,26 +84,50 @@ public final class DocumentsStore {
         }
     }
 
-    // The unqualified /files endpoint only returns the root folder.
-    private func folderFiles(_ folders: [DocumentFolder], request: UUID) async throws -> [SavedFile] {
-        var result: [SavedFile] = []
-        let client = self.client
-        for start in stride(from: 0, to: folders.count, by: 4) {
+    private static let maxDocumentPages = 10
+
+    private func fetchFiles(folder: String) async throws -> FilesListResponse {
+        try await client.get(CookieAPIEndpoints.files(folder: folder))
+    }
+
+    private func loadDocumentPages(request: UUID) async throws -> (documents: [DocumentSummary], complete: Bool) {
+        var loaded: [DocumentSummary] = []
+        var cursor: String?
+        var pages = 0
+        repeat {
             try Task.checkCancellation()
             guard refreshID == request else { throw CancellationError() }
-            try await withThrowingTaskGroup(of: [SavedFile].self) { group in
-                for folder in folders[start...].prefix(4) {
-                    group.addTask {
-                        var endpoint = CookieAPIEndpoints.files
-                        endpoint.queryItems = [URLQueryItem(name: "folder", value: folder.id)]
-                        let response: FilesListResponse = try await client.get(endpoint)
-                        return response.files
-                    }
-                }
-                for try await files in group { result.append(contentsOf: files) }
-            }
+            let page: DocumentsPageResponse = try await client.get(
+                CookieAPIEndpoints.documentsPage(before: cursor)
+            )
+            loaded.append(contentsOf: page.documents)
+            cursor = page.nextCursor
+            pages += 1
+        } while cursor != nil && pages < Self.maxDocumentPages
+        return (loaded, cursor == nil)
+    }
+
+    private func mergeFiles(_ incoming: [SavedFile]) {
+        var seen = Set(files.map(\.id))
+        for file in incoming where seen.insert(file.id).inserted {
+            files.append(file)
         }
-        return result
+    }
+
+    /// Loads one folder's files when the UI needs that folder. Pass `nil` for root.
+    public func loadFiles(in folderID: String?) async {
+        let folder = folderID ?? "root"
+        do {
+            let response = try await fetchFiles(folder: folder)
+            mergeFiles(response.files)
+            if !response.isComplete {
+                filesComplete = false
+            }
+        } catch let error as APIError {
+            actionError = error.userMessage
+        } catch {
+            actionError = APIError.transport.userMessage
+        }
     }
 
     public func refresh() async {
@@ -110,19 +138,57 @@ public final class DocumentsStore {
         }
 
         do {
-            async let workspaceTask: DocumentsWorkspaceResponse = client.get(CookieAPIEndpoints.documents)
-            async let filesTask: FilesListResponse = client.get(CookieAPIEndpoints.files)
-
-            let (workspace, filesResponse) = try await (workspaceTask, filesTask)
-            let nested = try await folderFiles(workspace.folders, request: request)
+            let meta: DocumentsMetaResponse = try await client.get(CookieAPIEndpoints.documentsMeta)
             try Task.checkCancellation()
             guard request == refreshID else { return }
-            folders = workspace.folders
-            documents = workspace.documents
-            var seen: Set<String> = []
-            files = (filesResponse.files + nested).filter { seen.insert($0.id).inserted }
-            if !folders.contains(where: { $0.id == selectedFolderID }) {
-                selectedFolderID = folders.first?.id
+
+            let loadedDocuments: [DocumentSummary]
+            let loadedDocumentsComplete: Bool
+            if meta.unchanged {
+                loadedDocuments = documents
+                loadedDocumentsComplete = documentsComplete
+            } else if let embedded = meta.documents {
+                loadedDocuments = embedded
+                loadedDocumentsComplete = true
+            } else {
+                let pages = try await loadDocumentPages(request: request)
+                loadedDocuments = pages.documents
+                loadedDocumentsComplete = pages.complete
+            }
+
+            let nextFolders = meta.folders
+            let nextSelected: String?
+            if nextFolders.contains(where: { $0.id == selectedFolderID }) {
+                nextSelected = selectedFolderID
+            } else {
+                nextSelected = nextFolders.first?.id
+            }
+
+            async let rootFilesTask = fetchFiles(folder: "root")
+            let selectedFiles: FilesListResponse
+            if let nextSelected {
+                async let selectedFilesTask = fetchFiles(folder: nextSelected)
+                let (rootFiles, folderFiles) = try await (rootFilesTask, selectedFilesTask)
+                selectedFiles = folderFiles
+                try Task.checkCancellation()
+                guard request == refreshID else { return }
+                folders = nextFolders
+                documents = loadedDocuments
+                documentsComplete = loadedDocumentsComplete
+                selectedFolderID = nextSelected
+                var seen: Set<String> = []
+                files = (rootFiles.files + selectedFiles.files).filter { seen.insert($0.id).inserted }
+                filesComplete = rootFiles.isComplete && selectedFiles.isComplete
+            } else {
+                let rootFiles = try await rootFilesTask
+                try Task.checkCancellation()
+                guard request == refreshID else { return }
+                folders = nextFolders
+                documents = loadedDocuments
+                documentsComplete = loadedDocumentsComplete
+                selectedFolderID = nextSelected
+                files = rootFiles.files
+                filesComplete = rootFiles.isComplete
             }
             phase = .loaded
         } catch is CancellationError {
@@ -270,6 +336,8 @@ public final class DocumentsStore {
         selectedFolderID = nil
         isUploading = false
         actionError = nil
+        documentsComplete = true
+        filesComplete = true
     }
 }
 

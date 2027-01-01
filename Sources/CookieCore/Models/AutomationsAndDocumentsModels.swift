@@ -161,6 +161,60 @@ public struct DocumentsWorkspaceResponse: Codable, Equatable, Sendable {
     }
 }
 
+/// GET /documents?view=meta — folders and navigation metadata. Older Workers
+/// and fixtures may still include `documents`.
+public struct DocumentsMetaResponse: Codable, Equatable, Sendable {
+    public let folders: [DocumentFolder]
+    public let documents: [DocumentSummary]?
+    public let unchanged: Bool
+    public let version: String?
+
+    public init(
+        folders: [DocumentFolder] = [],
+        documents: [DocumentSummary]? = nil,
+        unchanged: Bool = false,
+        version: String? = nil
+    ) {
+        self.folders = folders
+        self.documents = documents
+        self.unchanged = unchanged
+        self.version = version
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case folders, documents, unchanged, version
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        folders = (try? container.decodeIfPresent([DocumentFolder].self, forKey: .folders)) ?? []
+        documents = try? container.decodeIfPresent([DocumentSummary].self, forKey: .documents)
+        unchanged = try container.decodeIfPresent(Bool.self, forKey: .unchanged) ?? false
+        version = try container.decodeIfPresent(String.self, forKey: .version)
+    }
+}
+
+/// GET /documents?view=page — newest first, 100 a page.
+public struct DocumentsPageResponse: Codable, Equatable, Sendable {
+    public let documents: [DocumentSummary]
+    public let nextCursor: String?
+
+    public init(documents: [DocumentSummary] = [], nextCursor: String? = nil) {
+        self.documents = documents
+        self.nextCursor = nextCursor
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case documents, nextCursor
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        documents = (try? container.decodeIfPresent([DocumentSummary].self, forKey: .documents)) ?? []
+        nextCursor = try container.decodeIfPresent(String.self, forKey: .nextCursor)
+    }
+}
+
 public struct SavedFile: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let folderId: String?
@@ -212,10 +266,43 @@ public struct SavedFile: Codable, Hashable, Identifiable, Sendable {
 }
 
 public struct FilesListResponse: Codable, Equatable, Sendable {
-    public let files: [SavedFile]
+    public static let folderFileCap = 500
 
-    public init(files: [SavedFile] = []) {
+    public let files: [SavedFile]
+    public let truncated: Bool?
+    public let truncatedWasPresent: Bool
+
+    public init(files: [SavedFile] = [], truncated: Bool? = nil) {
         self.files = files
+        self.truncated = truncated
+        self.truncatedWasPresent = truncated != nil
+    }
+
+    /// A folder listing is complete only when the Worker says so, or when a
+    /// missing flag still returned fewer than the silent 500-file cap.
+    public var isComplete: Bool {
+        if truncated == true { return false }
+        if truncatedWasPresent { return truncated != true }
+        return files.count < Self.folderFileCap
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case files, truncated
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        files = (try? container.decodeIfPresent([SavedFile].self, forKey: .files)) ?? []
+        truncatedWasPresent = container.contains(.truncated)
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(files, forKey: .files)
+        if truncatedWasPresent {
+            try container.encodeIfPresent(truncated, forKey: .truncated)
+        }
     }
 }
 

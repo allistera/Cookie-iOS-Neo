@@ -15,19 +15,34 @@ public final class CatchUpStore {
     public var selectedRange: CatchUpRangeOption = .whileAway
     public private(set) var phase: Phase = .idle
 
+    /// First visit still uses a week. Later visits look back to the last
+    /// successful catch-up or last visit, capped so the timeline window stays valid.
+    public static let defaultWhileAwayDays = 7
+    public static let maxWhileAwayDays = 30
+
+    private static let lastVisitDefaultsKey = "cookie.catchUp.lastVisitAt"
+    private static let lastCatchUpDefaultsKey = "cookie.catchUp.lastSuccessfulAt"
+
     private var loadID = UUID()
     private let client: any MailNetworking
+    private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private let calendar: Calendar
+    private var lastVisitAt: Date?
+    private var lastSuccessfulCatchUpAt: Date?
 
     public init(
         client: any MailNetworking,
+        defaults: UserDefaults = .standard,
         now: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current
     ) {
         self.client = client
+        self.defaults = defaults
         self.now = now
         self.calendar = calendar
+        lastVisitAt = defaults.string(forKey: Self.lastVisitDefaultsKey).flatMap(ISO8601Date.parse)
+        lastSuccessfulCatchUpAt = defaults.string(forKey: Self.lastCatchUpDefaultsKey).flatMap(ISO8601Date.parse)
     }
 
     public func load(openAttentionItems: [TodayAttentionItem] = []) async {
@@ -36,13 +51,7 @@ public final class CatchUpStore {
         phase = .loading
 
         let current = now()
-        let lookbackDays: Int =
-            switch selectedRange {
-            case .whileAway, .lastSevenDays: 7
-            case .lastFourteenDays: 14
-            }
-
-        let defaultStart = calendar.date(byAdding: .day, value: -lookbackDays, to: current) ?? current
+        let defaultStart = lookbackStart(now: current)
         let fromISO = CalendarDayFormat.isoDate(defaultStart, calendar: calendar)
         let toISO = CalendarDayFormat.isoDate(current, calendar: calendar)
         // Calendar end dates are inclusive, whereas timeline uses an exclusive midnight.
@@ -71,6 +80,7 @@ public final class CatchUpStore {
                 openAttentionItems: openAttentionItems
             )
             phase = .loaded(report)
+            recordSuccessfulCatchUp(at: current)
         } catch is CancellationError {
             return
         } catch let error as APIError where error.isOffline {
@@ -149,6 +159,46 @@ public final class CatchUpStore {
             decisionsMade: Array(decisions.prefix(6)),
             meetingsChanged: Array(meetings.prefix(6))
         )
+    }
+
+    public func resetForSignOut() {
+        loadID = UUID()
+        phase = .idle
+        selectedRange = .whileAway
+        lastVisitAt = nil
+        lastSuccessfulCatchUpAt = nil
+        defaults.removeObject(forKey: Self.lastVisitDefaultsKey)
+        defaults.removeObject(forKey: Self.lastCatchUpDefaultsKey)
+    }
+
+    private func lookbackStart(now current: Date) -> Date {
+        let lookbackDays: Int
+        switch selectedRange {
+        case .lastSevenDays:
+            lookbackDays = 7
+        case .lastFourteenDays:
+            lookbackDays = 14
+        case .whileAway:
+            let earliest = calendar.date(byAdding: .day, value: -Self.maxWhileAwayDays, to: current) ?? current
+            let anchors = [lastVisitAt, lastSuccessfulCatchUpAt].compactMap { $0 }
+            let rawStart: Date
+            if let oldest = anchors.min() {
+                rawStart = oldest
+            } else {
+                rawStart = calendar.date(byAdding: .day, value: -Self.defaultWhileAwayDays, to: current) ?? current
+            }
+            if rawStart < earliest { return earliest }
+            if rawStart > current { return current }
+            return rawStart
+        }
+        return calendar.date(byAdding: .day, value: -lookbackDays, to: current) ?? current
+    }
+
+    private func recordSuccessfulCatchUp(at date: Date) {
+        lastVisitAt = date
+        lastSuccessfulCatchUpAt = date
+        defaults.set(ISO8601Date.format(date), forKey: Self.lastVisitDefaultsKey)
+        defaults.set(ISO8601Date.format(date), forKey: Self.lastCatchUpDefaultsKey)
     }
 
     private func formatRange(start: Date, end: Date) -> String {

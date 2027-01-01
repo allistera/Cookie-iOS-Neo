@@ -360,6 +360,40 @@ struct ReviewRegressionTests {
         #expect(await server.requests("POST /tasks").count == 1)
     }
 
+    @Test func inFlightRefreshDoesNotRestoreArchivedOrSnoozedMail() async throws {
+        let archiveRefresh = ResponseGate()
+        let snoozeRefresh = ResponseGate()
+        await server.enqueue("GET /emails", firstPage)
+        await server.enqueue("GET /emails", firstPage, gate: archiveRefresh)
+        await server.enqueue("PATCH /messages")
+        await server.enqueue("GET /emails", firstPage)
+        await server.enqueue("GET /emails", firstPage, gate: snoozeRefresh)
+        await server.enqueue("PATCH /messages")
+        let cache = cache()
+        let store = MailStore(client: server.client, cache: cache)
+        await store.refresh()
+        let archived = try #require(store.currentEmails.first)
+        let refreshAfterArchive = Task { await store.refresh() }
+        try await archiveRefresh.waitForRequest()
+        #expect(await store.archive(archived, undoTimeoutNanoseconds: 0))
+        #expect(store.currentEmails.map(\.id) == ["b"])
+        await archiveRefresh.release()
+        await refreshAfterArchive.value
+        #expect(store.currentEmails.map(\.id) == ["b"])
+
+        await store.refresh()
+        #expect(store.currentEmails.map(\.id) == ["a", "b"])
+        let snoozed = try #require(store.currentEmails.first)
+        let refreshAfterSnooze = Task { await store.refresh() }
+        try await snoozeRefresh.waitForRequest()
+        #expect(await store.snooze(snoozed, until: instant.addingTimeInterval(3600)))
+        #expect(store.currentEmails.map(\.id) == ["b"])
+        await snoozeRefresh.release()
+        await refreshAfterSnooze.value
+        #expect(store.currentEmails.map(\.id) == ["b"])
+        await cache.clearAll()
+    }
+
     @Test func lateArchiveDoesNotRestoreOtherRowsOrPreviousSession() async throws {
         let first = ResponseGate()
         let last = ResponseGate()
@@ -473,7 +507,10 @@ struct ReviewRegressionTests {
                       {"id":"y","kind":"mail_received","at":"2026-12-30T18:00:00Z","title":"Weekly newsletter"}]}
             """#)
         let current = instant
-        let store = CatchUpStore(client: server.client, now: { current }, calendar: utc)
+        let suite = "com.cookie.tests.catchup.leave.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CatchUpStore(client: server.client, defaults: defaults, now: { current }, calendar: utc)
         await store.load()
         guard case .loaded(let report) = store.phase else {
             Issue.record("Catch up failed to load")

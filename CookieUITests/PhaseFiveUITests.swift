@@ -48,8 +48,8 @@ final class PhaseFiveUITests: XCTestCase {
         XCTAssertTrue(docsRow.waitForExistence(timeout: 5))
         docsRow.tap()
 
-        XCTAssertTrue(app.staticTexts["3 saved"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Home insurance policy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 saved"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Reliability review notes"].waitForExistence(timeout: 5))
 
         // Open medium-detent Add a document sheet and verify all actions + Keep in menu.
         let addButton = app.buttons["documents-add-button"]
