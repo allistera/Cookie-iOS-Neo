@@ -63,7 +63,6 @@ actor UITestMailClient: MailNetworking {
     private var docFolders: [DocumentFolder]
     private var docFiles: [SavedFile]
     private var docItems: [DocumentSummary]
-    private var pausedAt: Date?
 
     init(emptyInbox: Bool, offline: Bool) {
         self.isOffline = offline
@@ -72,8 +71,10 @@ actor UITestMailClient: MailNetworking {
         let day: TimeInterval = 86_400
         let todayISO = CalendarDayFormat.isoDate(now, calendar: cal)
         let inTwoDaysISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 2, to: now) ?? now, calendar: cal)
-        let inTwentyDaysISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 20, to: now) ?? now, calendar: cal)
-        let leaveStartISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: -7, to: now) ?? now, calendar: cal)
+        let inTwentyDaysISO = CalendarDayFormat.isoDate(
+            cal.date(byAdding: .day, value: 20, to: now) ?? now, calendar: cal)
+        let leaveStartISO = CalendarDayFormat.isoDate(
+            cal.date(byAdding: .day, value: -7, to: now) ?? now, calendar: cal)
         let leaveEndISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: -1, to: now) ?? now, calendar: cal)
 
         let nextStartDate = cal.date(byAdding: .hour, value: 2, to: now) ?? now
@@ -141,15 +142,19 @@ actor UITestMailClient: MailNetworking {
                     <img src="https://cdn.company.example/logo.png" alt="Company logo" width="160" height="40" />
                     <script>document.body.innerHTML = 'PWNED';</script>
                     """,
-                bodyText: "Hi Allister, Only 3 billable days are logged, and approval is pending. Submit by 31 December.",
-                threadSummary: "Only 3 billable days are logged, and approval is pending.\nThe IntelStack portal shows no submission.\nSubmit by 31 December and resolve approval by 6 January to avoid delayed pay."
+                bodyText:
+                    "Hi Allister, Only 3 billable days are logged, and approval is pending. Submit by 31 December.",
+                threadSummary:
+                    "Only 3 billable days are logged, and approval is pending.\nThe IntelStack portal shows no submission.\nSubmit by 31 December and resolve approval by 6 January to avoid delayed pay."
             ),
             "msg-renewal": MessageBody(
                 id: "msg-renewal",
                 subject: "allisterantosik.com expires in 30 days",
-                bodyHtml: "<p>Your domain <strong>allisterantosik.com</strong> expires on 20 January.</p><p>Update your payment method to renew.</p>",
+                bodyHtml:
+                    "<p>Your domain <strong>allisterantosik.com</strong> expires on 20 January.</p><p>Update your payment method to renew.</p>",
                 bodyText: "Your domain allisterantosik.com expires on 20 January. Update your payment method to renew.",
-                threadSummary: "Auto-renewal failed for allisterantosik.com.\nRenew by 20 January to avoid interruption."
+                threadSummary:
+                    "Auto-renewal failed for allisterantosik.com.\nRenew by 20 January to avoid interruption."
             ),
             "msg-feed-1": MessageBody(
                 id: "msg-feed-1",
@@ -179,7 +184,8 @@ actor UITestMailClient: MailNetworking {
             self.docFiles = []
             self.docItems = []
         } else {
-            let tomorrowISO = CalendarDayFormat.isoDate(cal.date(byAdding: .day, value: 1, to: now) ?? now, calendar: cal)
+            let tomorrowISO = CalendarDayFormat.isoDate(
+                cal.date(byAdding: .day, value: 1, to: now) ?? now, calendar: cal)
             self.automations = [
                 AutomationItem(
                     id: "auto-deadline",
@@ -294,7 +300,8 @@ actor UITestMailClient: MailNetworking {
                     id: "draft-timesheet",
                     to: "abhishek@company.example",
                     subject: "December timesheet approval",
-                    text: "Hi Abhishek,\n\nThanks for the reminder. I'll submit the missing December days by the 31st. Could you approve them once they're in?\n\nAllister",
+                    text:
+                        "Hi Abhishek,\n\nThanks for the reminder. I'll submit the missing December days by the 31st. Could you approve them once they're in?\n\nAllister",
                     replyToMessageId: "msg-timesheet",
                     updatedAt: ISO8601Date.format(now),
                     isAiGenerated: true
@@ -380,18 +387,19 @@ actor UITestMailClient: MailNetworking {
         if endpoint.path == "/emails" {
             let folder = endpoint.queryItems.first(where: { $0.name == "folder" })?.value
             let label = endpoint.queryItems.first(where: { $0.name == "label" })?.value
-            let rows: [EmailSummary] = switch (folder, label) {
-            case ("label", "Newsletters"): feed
-            case ("label", "Paper Trail"): paperTrail
-            default: needsYou
-            }
+            let rows: [EmailSummary] =
+                switch (folder, label) {
+                case ("label", "Newsletters"): feed
+                case ("label", "Paper Trail"): paperTrail
+                default: needsYou
+                }
             let data = try snakeEncoder.encode(EmailsPageResponse(emails: rows, nextCursor: nil))
             return try decoder.decode(Response.self, from: data)
         }
 
         if endpoint.path == "/messages",
-           let id = endpoint.queryItems.first(where: { $0.name == "id" })?.value,
-           let body = bodies[id]
+            let id = endpoint.queryItems.first(where: { $0.name == "id" })?.value,
+            let body = bodies[id]
         {
             let data = try snakeEncoder.encode(body)
             return try decoder.decode(Response.self, from: data)
@@ -431,7 +439,9 @@ actor UITestMailClient: MailNetworking {
         }
 
         if endpoint.path == "/files" {
-            let data = try snakeEncoder.encode(FilesListResponse(files: docFiles))
+            let folder = endpoint.queryItems.first { $0.name == "folder" }?.value
+            let listing = FilesListResponse(files: docFiles.filter { $0.folderId == folder })
+            let data = try JSONEncoder.cookieAPI().encode(listing)
             return try decoder.decode(Response.self, from: data)
         }
 
@@ -462,11 +472,6 @@ actor UITestMailClient: MailNetworking {
 
         if endpoint.path == "/timeline" {
             let data = try snakeEncoder.encode(TimelineResponse(items: timelineItems))
-            return try decoder.decode(Response.self, from: data)
-        }
-
-        if endpoint.path == "/emails/inbox-pause" {
-            let data = try snakeEncoder.encode(InboxPauseResponse(pausedAt: pausedAt))
             return try decoder.decode(Response.self, from: data)
         }
 
@@ -602,6 +607,12 @@ actor UITestMailClient: MailNetworking {
         if isOffline { throw APIError.offline }
         let camelEncoder = JSONEncoder.cookieCamelCase()
 
+        if endpoint.path == "/documents", let update = body as? UpdateDocumentLinkRequest,
+            let document = docItems.first(where: { $0.id == update.id })
+        {
+            let data = try JSONEncoder.cookieAPI().encode(DocumentSingleResponse(document: document))
+            return try decoder.decode(Response.self, from: data)
+        }
         if endpoint.path == "/automations", let update = body as? UpdateAutomationRequest {
             if let index = automations.firstIndex(where: { $0.id == update.id }) {
                 automations[index].enabled = update.enabled
@@ -689,11 +700,6 @@ actor UITestMailClient: MailNetworking {
         decoder: JSONDecoder
     ) async throws -> Response {
         if isOffline { throw APIError.offline }
-        if endpoint.path == "/emails/inbox-pause", let req = body as? InboxPauseUpdateRequest {
-            pausedAt = req.pausedAt.flatMap { ISO8601Date.parse($0) }
-            let data = try JSONEncoder.cookieAPI().encode(InboxPauseResponse(pausedAt: pausedAt))
-            return try decoder.decode(Response.self, from: data)
-        }
         if Response.self == EmptyResponse.self, let empty = EmptyResponse() as? Response {
             return empty
         }

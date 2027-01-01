@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct AddDocumentSheet: View {
     @Bindable var documentsStore: DocumentsStore
 
+    @State private var readingFile = false
     @State private var showScanner = false
     @State private var showFileImporter = false
     @State private var showLinkAlert = false
@@ -47,7 +48,8 @@ struct AddDocumentSheet: View {
                         systemImage: "link",
                         identifier: "add-doc-link-button"
                     ) {
-                        prefillClipboardLinkIfDetected()
+                        cameraNotice = nil
+                        if linkURLText.isEmpty { prefillClipboardLinkIfDetected() }
                         showLinkAlert = true
                     }
                 }
@@ -58,7 +60,7 @@ struct AddDocumentSheet: View {
 
                 keepInRow
 
-                if documentsStore.isUploading {
+                if readingFile || documentsStore.isUploading {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("Saving…")
@@ -68,7 +70,7 @@ struct AddDocumentSheet: View {
                     .padding(.top, 4)
                 }
 
-                if let cameraNotice {
+                if let cameraNotice = cameraNotice ?? documentsStore.actionError {
                     Text(cameraNotice)
                         .font(.footnote)
                         .foregroundStyle(CookieColor.urgent)
@@ -81,6 +83,8 @@ struct AddDocumentSheet: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .background(CookieColor.page.ignoresSafeArea())
+            .disabled(readingFile || documentsStore.isUploading)
+            .interactiveDismissDisabled(readingFile || documentsStore.isUploading)
             .navigationTitle("Add a document")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -167,7 +171,7 @@ struct AddDocumentSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(documentsStore.isUploading)
+        .disabled(readingFile || documentsStore.isUploading)
         .accessibilityIdentifier(identifier)
     }
 
@@ -229,30 +233,32 @@ struct AddDocumentSheet: View {
         // Check `hasURLs` without reading clipboard bytes so iOS doesn't show a
         // paste prompt when the clipboard holds non-URL text.
         guard UIPasteboard.general.hasURLs,
-              let candidate = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let url = URL(string: candidate),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https"
+            let candidate = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+            let url = URL(string: candidate),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https"
         else { return }
         linkURLText = candidate
     }
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result, let url = urls.first else { return }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-
-        guard let data = try? Data(contentsOf: url) else {
-            cameraNotice = "Couldn’t read the selected file."
-            return
-        }
-        let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-            ?? "application/octet-stream"
-        let filename = url.lastPathComponent
-
+        cameraNotice = nil
+        let session = documentsStore.sessionID
+        readingFile = true
         Task {
-            if await documentsStore.uploadFile(data: data, filename: filename, mimeType: mimeType) {
-                dismiss()
+            defer { readingFile = false }
+            do {
+                let data = try await DocumentImport.read(url)
+                guard documentsStore.sessionID == session else { return }
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                if await documentsStore.uploadFile(data: data, filename: url.lastPathComponent, mimeType: mime) {
+                    dismiss()
+                }
+            } catch let error as DocumentImport.Failure {
+                cameraNotice = error.localizedDescription
+            } catch {
+                cameraNotice = "Couldn’t read the selected file."
             }
         }
     }

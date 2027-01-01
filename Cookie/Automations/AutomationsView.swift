@@ -146,6 +146,7 @@ struct AutomationsView: View {
                 .tint(CookieColor.switchOn)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .disabled(automationsStore.pendingIDs.contains(item.id))
                 .accessibilityIdentifier("automation-toggle-\(item.id)")
             }
         }
