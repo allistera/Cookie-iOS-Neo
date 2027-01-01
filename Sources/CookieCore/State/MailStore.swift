@@ -24,6 +24,8 @@ public final class MailStore {
     private var staleSegments = Set<MailSegment>()
     private var mutations: [String: UUID] = [:]
     private var pageRevision: [MailSegment: UUID] = [:]
+    private var removalEpoch: UInt64 = 0
+    private var removedAtEpoch: [String: UInt64] = [:]
     private(set) var sessionID = UUID()
     private let pauseDate: @MainActor () -> Date?
     private let client: any MailNetworking
@@ -62,7 +64,7 @@ public final class MailStore {
         if let cutoff = pauseDate() { rows = rows.filter { $0.sentAt <= cutoff } }
         if segment == .feed {
             let reference = now()
-            return rows.filter { $0.isFromToday(relativeTo: reference) }
+            return rows.filter { !$0.isSent && $0.isFromToday(relativeTo: reference) }
         }
         return rows
     }
@@ -105,13 +107,14 @@ public final class MailStore {
     }
 
     private func performRefresh(segment: MailSegment) async {
+        let removalEpochAtStart = removalEpoch
         let existing = emailsBySegment[segment] ?? []
         var loadedCache = false
         if existing.isEmpty {
             let cached = await cache.loadEmails(for: segment)
             guard !Task.isCancelled else { return }
             if let cached, !cached.isEmpty {
-                emailsBySegment[segment] = cached
+                emailsBySegment[segment] = emailsPreservingRemovals(cached, since: removalEpochAtStart)
             }
             loadedCache = true
         }
@@ -130,17 +133,18 @@ public final class MailStore {
             )
             try Task.checkCancellation()
             pageRevision[segment] = UUID()
-            emailsBySegment[segment] = page.emails
+            let kept = emailsPreservingRemovals(page.emails, since: removalEpochAtStart)
+            emailsBySegment[segment] = kept
             nextCursorBySegment[segment] = page.nextCursor
             phaseBySegment[segment] = .loaded
-            await cache.saveEmails(page.emails, for: segment)
+            await cache.saveEmails(kept, for: segment)
         } catch is CancellationError {
             _ = await draftsRefresh
             return
         } catch let error as APIError where error.isOffline {
             if !loadedCache, let cached = await cache.loadEmails(for: segment) {
                 guard !Task.isCancelled else { return }
-                emailsBySegment[segment] = cached
+                emailsBySegment[segment] = emailsPreservingRemovals(cached, since: removalEpochAtStart)
             }
             guard !Task.isCancelled else { return }
             let hasData = !(emails(for: segment).isEmpty)
@@ -348,6 +352,7 @@ public final class MailStore {
     }
 
     public func removeLocally(id: String) {
+        noteRemoval(id: id)
         for segment in MailSegment.allCases {
             guard var rows = emailsBySegment[segment] else { continue }
             rows.removeAll { $0.id == id }
@@ -370,6 +375,8 @@ public final class MailStore {
         sessionID = UUID()
         pageRevision.removeAll()
         mutations.removeAll()
+        removalEpoch = 0
+        removedAtEpoch.removeAll()
         staleSegments.removeAll()
         dismissUndoArchive()
         emailsBySegment.removeAll()
@@ -394,12 +401,8 @@ public final class MailStore {
     }
 
     private func restore(_ undoable: UndoableArchive) {
+        noteRestore(id: undoable.email.id)
         if undoable.locations.isEmpty {
-            var rows = emailsBySegment[selectedSegment] ?? []
-            if !rows.contains(where: { $0.id == undoable.email.id }) {
-                rows.insert(undoable.email, at: 0)
-                emailsBySegment[selectedSegment] = rows
-            }
             return
         }
         for (segment, index) in undoable.locations {
@@ -408,6 +411,22 @@ public final class MailStore {
             let clamped = min(max(0, index), rows.count)
             rows.insert(undoable.email, at: clamped)
             emailsBySegment[segment] = rows
+        }
+    }
+
+    private func noteRemoval(id: String) {
+        removalEpoch += 1
+        removedAtEpoch[id] = removalEpoch
+    }
+
+    private func noteRestore(id: String) {
+        removedAtEpoch.removeValue(forKey: id)
+    }
+
+    private func emailsPreservingRemovals(_ emails: [EmailSummary], since epoch: UInt64) -> [EmailSummary] {
+        emails.filter { email in
+            guard let removedAt = removedAtEpoch[email.id] else { return true }
+            return removedAt <= epoch
         }
     }
 

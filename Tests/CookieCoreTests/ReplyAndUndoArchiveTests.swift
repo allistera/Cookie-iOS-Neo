@@ -249,6 +249,7 @@ struct ReplyAndUndoArchiveTests {
             isUnread: false
         )
         let composer = ReplyComposerStore(mode: .reply(email), client: client)
+        #expect(composer.subject == "Re: Timesheet")
 
         await composer.generateAIDraft()
         #expect(composer.isAIGenerated == true)
@@ -301,6 +302,99 @@ struct ReplyAndUndoArchiveTests {
         #expect(patches.count == 2)
         #expect(patches[0].isArchived == true)
         #expect(patches[1].isArchived == false)
+
+        await cache.clearAll()
+    }
+
+    @Test("Reply prefixes Re: unless the subject already starts with Re:")
+    @MainActor
+    func replySubjectAddsRePrefixOnce() {
+        let client = StubReplyNetwork()
+        let plain = EmailSummary(
+            id: "msg-plain",
+            fromName: "Abhishek Goenka",
+            fromAddress: "abhishek@company.example",
+            subject: "December timesheet approval",
+            snippet: "Submit by 31 December.",
+            sentAt: Date(),
+            isUnread: true
+        )
+        let alreadyPrefixed = EmailSummary(
+            id: "msg-re",
+            fromName: "Abhishek Goenka",
+            fromAddress: "abhishek@company.example",
+            subject: "Re: December timesheet approval",
+            snippet: "Thanks.",
+            sentAt: Date(),
+            isUnread: false
+        )
+        let existing = DraftSummary(
+            id: "draft-keep",
+            to: "abhishek@company.example",
+            subject: "Custom draft subject",
+            preview: "Hi",
+            replyToMessageId: "msg-plain",
+            updatedAt: "2026-12-29T10:00:00.000Z",
+            isAiGenerated: false
+        )
+
+        #expect(ReplyComposerStore(mode: .reply(plain), client: client).subject == "Re: December timesheet approval")
+        #expect(
+            ReplyComposerStore(mode: .reply(alreadyPrefixed), client: client).subject
+                == "Re: December timesheet approval"
+        )
+        #expect(
+            ReplyComposerStore(mode: .reply(plain), existingDraft: existing, client: client).subject
+                == "Custom draft subject"
+        )
+        #expect(ReplyComposerStore(mode: .compose, client: client).subject == "")
+    }
+
+    @Test("Undo after archive does not insert into the selected list when original locations are missing")
+    @MainActor
+    func undoWithoutOriginalLocationsLeavesSelectedListUnchanged() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CookieUndoMissingLocations-\(UUID().uuidString)", isDirectory: true)
+        let cache = OfflineMailCache(directoryURL: tempDir)
+        let client = StubReplyNetwork()
+        let listed = EmailSummary(
+            id: "msg-1",
+            fromName: "Abhishek Goenka",
+            fromAddress: "abhishek@company.example",
+            subject: "December timesheet approval",
+            snippet: "Submit by 31 December.",
+            sentAt: Date(),
+            isUnread: true
+        )
+        let outsider = EmailSummary(
+            id: "msg-search",
+            fromName: "Namecheap Renewals",
+            fromAddress: "renewals@namecheap.example",
+            subject: "Domain renewal",
+            snippet: "Renew by 20 January.",
+            sentAt: Date().addingTimeInterval(-3600),
+            isUnread: false
+        )
+        await client.configure(emails: [listed], drafts: [])
+
+        let store = MailStore(client: client, cache: cache)
+        await store.refresh(segment: .needsYou)
+        #expect(store.currentEmails.map(\.id) == ["msg-1"])
+
+        store.recordArchivedExternally(outsider, undoTimeoutNanoseconds: 0)
+        #expect(store.currentEmails.map(\.id) == ["msg-1"])
+        #expect(store.pendingUndoArchive?.email.id == "msg-search")
+        #expect(store.pendingUndoArchive?.locations.isEmpty == true)
+
+        let undone = await store.undoLastArchive()
+        #expect(undone == true)
+        #expect(store.currentEmails.map(\.id) == ["msg-1"])
+        #expect(store.pendingUndoArchive == nil)
+
+        let patches = await client.patches
+        #expect(patches.count == 1)
+        #expect(patches[0].id == "msg-search")
+        #expect(patches[0].isArchived == false)
 
         await cache.clearAll()
     }
