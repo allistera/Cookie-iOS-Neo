@@ -86,6 +86,7 @@ struct RootView: View {
                 }
                 .tint(CookieColor.forest)
                 .task {
+                    environment.todayStore.recordAppActive()
                     await environment.realtimeClient?.start()
                 }
                 .onChange(of: selectedTab, initial: true) { _, tab in
@@ -100,11 +101,13 @@ struct RootView: View {
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:
+                        environment.todayStore.recordAppActive()
                         Task {
                             await environment.realtimeClient?.start()
                             await environment.refreshVisibleTab()
                         }
                     case .background:
+                        environment.todayStore.recordAppBackground()
                         Task { await environment.realtimeClient?.stop() }
                     default:
                         break

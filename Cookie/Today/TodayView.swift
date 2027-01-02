@@ -189,7 +189,9 @@ struct TodayView: View {
                         emptyAttentionCard
                     }
 
-                    catchUpRow
+                    if todayStore.shouldShowCatchUp {
+                        catchUpRow
+                    }
 
                     Text("Cookie filed the rest of this morning’s mail.")
                         .font(.footnote)

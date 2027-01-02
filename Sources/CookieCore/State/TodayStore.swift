@@ -18,7 +18,12 @@ public final class TodayStore {
     public private(set) var liveMail: [LiveMailItem] = []
     public private(set) var todayEvents: [CalendarEvent] = []
     public private(set) var pausedAt: Date?
+    public private(set) var awaySince: Date?
     public var actionError: String?
+
+    public static let awayThreshold: TimeInterval = 12 * 60 * 60
+    public static let lastActiveDefaultsKey = "cookie.today.lastActiveAt"
+    public static let awaySinceDefaultsKey = "cookie.today.awaySince"
 
     private var sessionID = UUID()
     private var refreshID = UUID()
@@ -52,10 +57,50 @@ public final class TodayStore {
         if let stored = defaults.string(forKey: pauseDefaultsKey) {
             self.pausedAt = ISO8601Date.parse(stored)
         }
+        if let storedAway = defaults.string(forKey: Self.awaySinceDefaultsKey) {
+            self.awaySince = ISO8601Date.parse(storedAway)
+        }
     }
 
     public var isPaused: Bool {
         pausedAt != nil
+    }
+
+    public var shouldShowCatchUp: Bool {
+        awaySince != nil
+    }
+
+    public func recordAppActive() {
+        let current = now()
+        let lastActiveAt = defaults.string(forKey: Self.lastActiveDefaultsKey).flatMap(ISO8601Date.parse)
+        if let lastActiveAt {
+            let elapsed = current.timeIntervalSince(lastActiveAt)
+            if elapsed >= Self.awayThreshold {
+                if awaySince == nil {
+                    awaySince = lastActiveAt
+                    defaults.set(ISO8601Date.format(lastActiveAt), forKey: Self.awaySinceDefaultsKey)
+                }
+                defaults.set(ISO8601Date.format(current), forKey: Self.lastActiveDefaultsKey)
+            } else if elapsed >= 0 {
+                defaults.set(ISO8601Date.format(current), forKey: Self.lastActiveDefaultsKey)
+            }
+        } else {
+            defaults.set(ISO8601Date.format(current), forKey: Self.lastActiveDefaultsKey)
+        }
+    }
+
+    public func recordAppBackground() {
+        let current = now()
+        let lastActiveAt = defaults.string(forKey: Self.lastActiveDefaultsKey).flatMap(ISO8601Date.parse)
+        if lastActiveAt == nil || current >= lastActiveAt! {
+            defaults.set(ISO8601Date.format(current), forKey: Self.lastActiveDefaultsKey)
+        }
+    }
+
+    public func markCaughtUp() {
+        awaySince = nil
+        defaults.removeObject(forKey: Self.awaySinceDefaultsKey)
+        defaults.set(ISO8601Date.format(now()), forKey: Self.lastActiveDefaultsKey)
     }
 
     public var dateHeading: String {
@@ -311,6 +356,9 @@ public final class TodayStore {
         pendingCompletions.removeAll()
         needsRefresh = false
         actionError = nil
+        awaySince = nil
+        defaults.removeObject(forKey: Self.lastActiveDefaultsKey)
+        defaults.removeObject(forKey: Self.awaySinceDefaultsKey)
         clearLocalPauseOnSignOut()
     }
 

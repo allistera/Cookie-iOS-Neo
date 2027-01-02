@@ -85,6 +85,10 @@ final class AppEnvironment {
             let cache = OfflineMailCache(directoryURL: tempDir)
             let defaults = UserDefaults(suiteName: "com.cookie.ios.uitests") ?? .standard
             defaults.removePersistentDomain(forName: "com.cookie.ios.uitests")
+            if UITestLaunchConfig.isReturningAfterAway {
+                let awayAt = Date().addingTimeInterval(-13 * 3600)
+                defaults.set(ISO8601Date.format(awayAt), forKey: TodayStore.lastActiveDefaultsKey)
+            }
             let source = UITestCredentialsSource(signedIn: !UITestLaunchConfig.startsSignedOut)
             let session = Session(source: source, defaults: defaults) {
                 await cache.clearAll()
