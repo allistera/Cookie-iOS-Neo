@@ -16,6 +16,10 @@ enum UITestLaunchConfig {
     static var startsSignedOut: Bool {
         ProcessInfo.processInfo.arguments.contains("-SignedOut")
     }
+
+    static var isReturningAfterAway: Bool {
+        ProcessInfo.processInfo.arguments.contains("-ReturningAfterAway")
+    }
 }
 
 @MainActor

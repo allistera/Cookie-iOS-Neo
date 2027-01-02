@@ -63,6 +63,7 @@ struct CatchUpView: View {
                 )
             }
             .task {
+                todayStore.markCaughtUp()
                 await catchUpStore.load(openAttentionItems: todayStore.attentionItems)
             }
     }

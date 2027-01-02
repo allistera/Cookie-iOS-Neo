@@ -453,4 +453,64 @@ struct TodayAndCatchUpTests {
         #expect(staleURLs.contains { $0.query?.contains("from=2026-11-29") == true })
         #expect(staleURLs.contains { $0.query?.contains("from=2026-10-01") == true } == false)
     }
+
+    @Test("Today shows Catch up on time away only after 12 or more hours of inactivity")
+    @MainActor
+    func todayShowsCatchUpOnlyAfterTwelveHoursAway() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = ISO8601Date.parse("2026-12-28T18:00:00Z")!
+        let clock = LockedBox(start)
+
+        let suite = "com.cookie.tests.today.away.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let client = StubTodayNetwork()
+        let store = TodayStore(client: client, defaults: defaults, now: { clock.value }, calendar: utc)
+
+        // First launch is not treated as returning from time away.
+        store.recordAppActive()
+        #expect(!store.shouldShowCatchUp)
+
+        // Backgrounding and returning under 12 hours stays hidden.
+        store.recordAppBackground()
+        clock.value = start.addingTimeInterval(12 * 3600 - 1)
+        store.recordAppActive()
+        #expect(!store.shouldShowCatchUp)
+
+        // Returning after 12+ hours shows Catch up and persists across relaunch.
+        let awayStart = clock.value
+        store.recordAppBackground()
+        clock.value = awayStart.addingTimeInterval(12 * 3600)
+        store.recordAppActive()
+        #expect(store.shouldShowCatchUp)
+        #expect(store.awaySince == awayStart)
+
+        let relaunched = TodayStore(client: client, defaults: defaults, now: { clock.value }, calendar: utc)
+        clock.value = clock.value.addingTimeInterval(3600)
+        relaunched.recordAppActive()
+        #expect(relaunched.shouldShowCatchUp)
+
+        // Opening Catch up clears the banner until another 12+ hour absence.
+        relaunched.markCaughtUp()
+        #expect(!relaunched.shouldShowCatchUp)
+        clock.value = clock.value.addingTimeInterval(4 * 3600)
+        relaunched.recordAppActive()
+        #expect(!relaunched.shouldShowCatchUp)
+
+        // Sign-out clears any stored away state.
+        clock.value = clock.value.addingTimeInterval(15 * 3600)
+        relaunched.recordAppActive()
+        #expect(relaunched.shouldShowCatchUp)
+        relaunched.resetForSignOut()
+        #expect(!relaunched.shouldShowCatchUp)
+        #expect(defaults.string(forKey: TodayStore.lastActiveDefaultsKey) == nil)
+        #expect(defaults.string(forKey: TodayStore.awaySinceDefaultsKey) == nil)
+    }
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    var value: T
+    init(_ value: T) { self.value = value }
 }
